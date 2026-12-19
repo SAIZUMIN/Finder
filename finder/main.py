@@ -63,6 +63,24 @@ def _run_ui(cfg: dict[str, Any]) -> None:
         hk["text"]: lambda: popup.dispatch(popup.show),
         hk["voice"]: lambda: popup.dispatch(popup.start_voice_search),
     })
+    state: dict[str, Any] = {"observer": observer, "listener": listener}
+    reload_lock = threading.Lock()
+
+    def reload_runtime(new_cfg: dict[str, Any]) -> None:
+        with reload_lock:
+            state["listener"].stop()
+            new_hk = new_cfg["hotkeys"]
+            state["listener"] = hotkeys.start_hotkeys({
+                new_hk["text"]: lambda: popup.dispatch(popup.show),
+                new_hk["voice"]: lambda: popup.dispatch(popup.start_voice_search),
+            })
+            state["observer"].stop()
+            state["observer"].join(timeout=2)
+            state["observer"], _ = watcher.start_watcher(
+                watch_conn, new_cfg["roots"], new_cfg["excludes"],
+            )
+
+    popup.on_settings_saved = reload_runtime
 
     tray: pystray.Icon | None = None
 
@@ -76,9 +94,9 @@ def _run_ui(cfg: dict[str, Any]) -> None:
         popup.run()
     finally:
         bg.stop()
-        observer.stop()
-        observer.join(timeout=2)
-        listener.stop()
+        state["observer"].stop()
+        state["observer"].join(timeout=2)
+        state["listener"].stop()
         watch_conn.close()
         conn.close()
 

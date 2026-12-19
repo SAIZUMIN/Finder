@@ -27,7 +27,8 @@ class _JsApi:
     def open_folder(self, path: str) -> dict[str, Any]:
         items = search.by_folder_path(self._p.conn, path)
         self._p.results = items
-        return {"items": items, "folders": []}
+        folders = [it for it in items if it["ext"] == "folder"][:6]
+        return {"items": items, "folders": folders}
 
     def preview_data(self, path: str) -> str:
         if not path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
@@ -44,7 +45,6 @@ class _JsApi:
     def open_file(self, path: str) -> None:
         if path and os.path.exists(path):
             os.startfile(path)
-            self._p.hide()
 
     def reveal_file(self, path: str) -> None:
         if path and os.path.exists(path):
@@ -52,6 +52,18 @@ class _JsApi:
             self._p.hide()
 
     def start_drag(self, path: str) -> bool:
+        win = self._p.window
+        native = getattr(win, "native", None) if win is not None else None
+        if os.name == "nt" and native is not None and getattr(native, "InvokeRequired", False):
+            import System
+
+            result = [False]
+
+            def _run() -> None:
+                result[0] = dnd.start_file_drag(path)
+
+            native.Invoke(System.Action(_run))
+            return result[0]
         return dnd.start_file_drag(path)
 
     def get_settings(self) -> dict[str, Any]:
@@ -63,6 +75,8 @@ class _JsApi:
         self._p.cfg["roots"] = [s.strip() for s in data.get("roots", "").split(";") if s.strip()]
         self._p.cfg["excludes"] = [s.strip() for s in data.get("excludes", "").split(",") if s.strip()]
         config.save(self._p.cfg)
+        if self._p.on_settings_saved is not None:
+            self._p.on_settings_saved(self._p.cfg)
         return True
 
     def resize(self, height: int) -> None:
@@ -83,10 +97,12 @@ class FinderPopup:
         conn: sqlite3.Connection,
         on_search: Callable[[str], list[dict[str, Any]]] | None = None,
         cfg: dict[str, Any] | None = None,
+        on_settings_saved: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.conn = conn
         self.cfg = cfg if cfg is not None else config.load()
         self.on_search = on_search or self._default_search
+        self.on_settings_saved = on_settings_saved
         self.results: list[dict[str, Any]] = []
         self.window: webview.Window | None = None
         self._w = 700
@@ -180,7 +196,7 @@ class FinderPopup:
         self.window = webview.create_window(
             "Finder", html=html_path.read_text(encoding="utf-8"), js_api=_JsApi(self),
             width=700, height=46, x=self._screen_x(), y=90,
-            frameless=True, on_top=True, background_color="#0b0c10", hidden=True,
+            frameless=True, easy_drag=False, on_top=True, background_color="#0b0c10", hidden=True,
         )
         webview.start(self.show)
 

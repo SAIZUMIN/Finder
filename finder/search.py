@@ -62,13 +62,14 @@ def by_folder_path(
     folder_path: str,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """List files and subfolders inside an exact folder path."""
+    """List immediate files and subfolders inside an exact folder path."""
     prefix = folder_path.rstrip("\\/") + os.sep
     sql = (
         "SELECT path, name, ext, size, modified FROM files "
-        "WHERE path LIKE ? ORDER BY (ext = 'folder') DESC, modified DESC LIMIT ?"
+        "WHERE path LIKE ? AND path NOT LIKE ? "
+        "ORDER BY (ext = 'folder') DESC, modified DESC LIMIT ?"
     )
-    rows = conn.execute(sql, (f"{prefix}%", limit)).fetchall()
+    rows = conn.execute(sql, (f"{prefix}%", f"{prefix}%{os.sep}%", limit)).fetchall()
     return [_row_to_dict(r) for r in rows]
 
 

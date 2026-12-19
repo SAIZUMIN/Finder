@@ -29,12 +29,12 @@
     color: #ffffff; font-size: 15px; letter-spacing: 0.1px;
   }
   #q::placeholder { color: #6b7280; }
-  .gear-btn {
+  .gear-btn, .close-btn {
     width: 32px; height: 32px; border-radius: 999px; border: none;
     background: transparent; color: #9ca3af; cursor: pointer; display: grid; place-items: center;
     transition: background 0.15s, color 0.15s;
   }
-  .gear-btn:hover { background: #1c1f26; color: #ffffff; }
+  .gear-btn:hover, .close-btn:hover { background: #1c1f26; color: #ffffff; }
   .body { flex: 1; display: none; flex-direction: column; padding: 10px 14px 14px; overflow: hidden; gap: 8px; }
   .body.visible { display: flex; }
   .folders { display: none; flex-wrap: wrap; gap: 6px; }
@@ -83,7 +83,7 @@
 </head>
 <body>
 <div class="shell" id="shell">
-  <div class="bar" id="bar">
+  <div class="bar pywebview-drag-region" id="bar">
     <svg class="search-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
     </svg>
@@ -92,6 +92,12 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="3"></circle>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+    <button class="close-btn" id="closeBtn" title="Close (Esc)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
       </svg>
     </button>
   </div>
@@ -121,7 +127,7 @@
 </div>
 
 <script>
-let items = [], sel = 0, dragStart = null, dragPath = null, resizeStart = null;
+let items = [], sel = 0, hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPath = null, resizeStart = null;
 const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
 const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders");
 const listEl = document.getElementById("list"), previewEl = document.getElementById("preview");
@@ -129,6 +135,9 @@ const previewImg = document.getElementById("previewImg"), settingsEl = document.
 
 function collapseBar(text = "") {
   qEl.value = text;
+  hasResults = false;
+  currentRes = null;
+  navStack = [];
   shellEl.classList.remove("expanded");
   barEl.classList.remove("open");
   bodyEl.classList.remove("visible");
@@ -136,6 +145,19 @@ function collapseBar(text = "") {
   previewEl.classList.remove("visible");
   pywebview.api.resize(46);
   setTimeout(() => qEl.focus(), 30);
+}
+
+function closeSettingsView() {
+  settingsEl.classList.remove("visible");
+  if (hasResults) {
+    shellEl.classList.add("expanded");
+    bodyEl.classList.add("visible");
+    barEl.classList.add("open");
+    pywebview.api.resize(expandedH);
+    updatePreview();
+  } else {
+    collapseBar(qEl.value);
+  }
 }
 
 async function openSettingsView() {
@@ -148,26 +170,46 @@ async function openSettingsView() {
   bodyEl.classList.remove("visible");
   settingsEl.classList.add("visible");
   barEl.classList.add("open");
-  pywebview.api.resize(200);
+  pywebview.api.resize(expandedH);
 }
 
-function renderResults(res) {
+async function enterFolder(path) {
+  if (currentRes) navStack.push(currentRes);
+  renderResults(await pywebview.api.open_folder(path), { resetHistory: false });
+}
+
+function goBack() {
+  if (!navStack.length) return;
+  renderResults(navStack.pop(), { resetHistory: false });
+}
+
+function renderResults(res, opts = {}) {
+  if (opts.resetHistory) navStack = [];
+  currentRes = res;
   items = res.items || [];
   sel = 0;
+  hasResults = true;
   shellEl.classList.add("expanded");
   settingsEl.classList.remove("visible");
   bodyEl.classList.add("visible");
   barEl.classList.add("open");
-  pywebview.api.resize(200);
+  pywebview.api.resize(expandedH);
 
   foldersEl.innerHTML = "";
   const flds = (res.folders || []).slice(0, 6);
-  foldersEl.classList.toggle("visible", flds.length > 0);
+  foldersEl.classList.toggle("visible", navStack.length > 0 || flds.length > 0);
+  if (navStack.length > 0) {
+    const backBtn = document.createElement("button");
+    backBtn.className = "pill";
+    backBtn.textContent = "← Back";
+    backBtn.onclick = goBack;
+    foldersEl.appendChild(backBtn);
+  }
   flds.forEach(f => {
     const b = document.createElement("button");
     b.className = "pill";
     b.textContent = "📁 " + f.name;
-    b.onclick = async () => renderResults(await pywebview.api.open_folder(f.path));
+    b.onclick = () => enterFolder(f.path);
     foldersEl.appendChild(b);
   });
   drawList();
@@ -185,8 +227,11 @@ function drawList() {
     row.className = "row" + (i === sel ? " active" : "");
     row.innerHTML = `<div class="row-name">${it.ext === "folder" ? "📁 " : ""}${it.name}</div><div class="row-path">${it.snippet || it.path}</div>`;
     row.onclick = () => { sel = i; drawList(); };
-    row.ondblclick = () => pywebview.api.open_file(it.path);
-    row.onmousedown = e => { if (e.button === 0) { dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    row.ondblclick = () => {
+      if (it.ext === "folder") enterFolder(it.path);
+      else pywebview.api.open_file(it.path);
+    };
+    row.onmousedown = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
     listEl.appendChild(row);
   });
   updatePreview();
@@ -198,7 +243,9 @@ async function updatePreview() {
   const dataUrl = await pywebview.api.preview_data(it.path);
   if (dataUrl) {
     previewImg.src = dataUrl;
-    previewImg.onmousedown = e => { if (e.button === 0) { dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    const startPreviewDrag = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    previewImg.onmousedown = startPreviewDrag;
+    previewEl.onmousedown = startPreviewDrag;
     previewEl.classList.add("visible");
   } else {
     previewEl.classList.remove("visible");
@@ -209,6 +256,7 @@ window.addEventListener("mousemove", e => {
   if (resizeStart) {
     const nw = Math.max(320, resizeStart.w + (e.screenX - resizeStart.x));
     const nh = Math.max(46, resizeStart.h + (e.screenY - resizeStart.y));
+    if (nh > 60) expandedH = nh;
     pywebview.api.resize_to(nw, nh);
     return;
   }
@@ -225,11 +273,14 @@ document.getElementById("resizeGrip").addEventListener("mousedown", e => {
   resizeStart = { x: e.screenX, y: e.screenY, w: window.innerWidth, h: window.innerHeight };
 });
 
+qEl.addEventListener("mousedown", e => e.stopPropagation());
+document.getElementById("gearBtn").addEventListener("mousedown", e => e.stopPropagation());
+document.getElementById("closeBtn").addEventListener("mousedown", e => e.stopPropagation());
+document.getElementById("closeBtn").onclick = () => pywebview.api.hide();
 qEl.addEventListener("keydown", async e => {
   if (e.key === "Enter") {
     e.preventDefault();
-    if (bodyEl.classList.contains("visible") && document.activeElement !== qEl) return;
-    renderResults(await pywebview.api.search(qEl.value));
+    renderResults(await pywebview.api.search(qEl.value), { resetHistory: true });
   } else if (e.key === "ArrowDown" && items.length) {
     e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); drawList();
   } else if (e.key === "ArrowUp" && items.length) {
@@ -239,14 +290,24 @@ qEl.addEventListener("keydown", async e => {
 
 window.addEventListener("keydown", e => {
   if (e.key === "Escape") pywebview.api.hide();
+  else if (e.altKey && e.key === "ArrowLeft" && navStack.length) { e.preventDefault(); goBack(); }
   else if (e.ctrlKey && e.key === "Enter" && items[sel]) pywebview.api.reveal_file(items[sel].path);
+  else if (document.activeElement !== qEl && bodyEl.classList.contains("visible") && items.length) {
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); drawList(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); drawList(); }
+    else if (e.key === "Enter" && items[sel]) {
+      e.preventDefault();
+      if (items[sel].ext === "folder") enterFolder(items[sel].path);
+      else pywebview.api.open_file(items[sel].path);
+    }
+  }
 });
 
 document.getElementById("gearBtn").onclick = () => {
-  if (settingsEl.classList.contains("visible")) collapseBar(qEl.value);
+  if (settingsEl.classList.contains("visible")) closeSettingsView();
   else openSettingsView();
 };
-document.getElementById("sCancel").onclick = () => collapseBar(qEl.value);
+document.getElementById("sCancel").onclick = () => closeSettingsView();
 document.getElementById("sSave").onclick = async () => {
   await pywebview.api.save_settings({
     text: document.getElementById("sText").value,
@@ -254,7 +315,7 @@ document.getElementById("sSave").onclick = async () => {
     roots: document.getElementById("sRoots").value,
     excludes: document.getElementById("sExcludes").value,
   });
-  collapseBar("");
+  closeSettingsView();
 };
 </script>
 </body>
