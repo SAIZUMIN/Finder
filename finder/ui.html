@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+  html, body { background: transparent; overflow: hidden; height: 100%; }
+  .shell {
+    background: #0b0c10; color: #f3f4f6; border: none; position: relative;
+    border-radius: 0; height: 100%; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .resize-grip {
+    position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px;
+    cursor: nwse-resize; z-index: 20;
+    background: linear-gradient(135deg, transparent 55%, #4b5563 55%, #4b5563 68%, transparent 68%, transparent 80%, #4b5563 80%);
+    opacity: 0.7;
+  }
+  .resize-grip:hover { opacity: 1; }
+  .shell.expanded { border-radius: 0; }
+  .bar {
+    height: 46px; min-height: 46px; display: flex; align-items: center;
+    padding: 0 10px 0 12px; gap: 8px; border-bottom: 1px solid transparent;
+  }
+  .bar.open { border-bottom-color: #1f232c; }
+  .search-ico { color: #8b95a7; flex-shrink: 0; }
+  #q {
+    flex: 1; background: transparent; border: none; outline: none;
+    color: #ffffff; font-size: 15px; letter-spacing: 0.1px;
+  }
+  #q::placeholder { color: #6b7280; }
+  .gear-btn {
+    width: 32px; height: 32px; border-radius: 999px; border: none;
+    background: transparent; color: #9ca3af; cursor: pointer; display: grid; place-items: center;
+    transition: background 0.15s, color 0.15s;
+  }
+  .gear-btn:hover { background: #1c1f26; color: #ffffff; }
+  .body { flex: 1; display: none; flex-direction: column; padding: 10px 14px 14px; overflow: hidden; gap: 8px; }
+  .body.visible { display: flex; }
+  .folders { display: none; flex-wrap: wrap; gap: 6px; }
+  .folders.visible { display: flex; }
+  .pill {
+    background: #1f2430; color: #e2e8f0; border: 1px solid #303746; border-radius: 999px;
+    padding: 4px 12px; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 5px;
+  }
+  .pill:hover { background: #2a3242; border-color: #4b5563; }
+  .split { flex: 1; display: flex; gap: 10px; min-height: 0; }
+  .list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; scrollbar-width: none; }
+  .list::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  .row {
+    padding: 8px 10px; border-radius: 10px; cursor: grab; display: flex; flex-direction: column; gap: 2px;
+  }
+  .row:hover { background: #1c2029; }
+  .row.active { background: #243b55; }
+  .row-name { font-size: 13px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-path { font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { padding: 16px; color: #94a3b8; font-size: 13px; text-align: center; }
+  .preview {
+    width: 200px; flex-shrink: 0; background: #1a1d24; border: 1px solid #2b303b;
+    border-radius: 8px; display: none; flex-direction: column; align-items: center;
+    justify-content: center; padding: 6px; gap: 4px;
+  }
+  .preview.visible { display: flex; }
+  .preview img { max-width: 100%; max-height: 110px; border-radius: 6px; cursor: grab; }
+  .preview-hint { font-size: 11px; color: #94a3b8; }
+  .settings { flex: 1; display: none; flex-direction: column; padding: 14px 18px 18px; gap: 10px; overflow-y: auto; scrollbar-width: none; }
+  .settings.visible { display: flex; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: #94a3b8; font-weight: 600; }
+  .field input {
+    background: #1c2028; border: 1px solid #2e3440; border-radius: 10px;
+    color: #f8fafc; padding: 8px 10px; font-size: 13px; outline: none;
+  }
+  .field input:focus { border-color: #3b82f6; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .btn {
+    border: none; border-radius: 10px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-sec { background: #232732; color: #e2e8f0; }
+  .btn-pri { background: #2563eb; color: #ffffff; }
+  .btn-pri:hover { background: #1d4ed8; }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <div class="bar" id="bar">
+    <svg class="search-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+    </svg>
+    <input id="q" type="text" placeholder="Search files, folders, 'about ...', or 'photo of ...'" autocomplete="off" />
+    <button class="gear-btn" id="gearBtn" title="Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+  </div>
+
+  <div class="body" id="body">
+    <div class="folders" id="folders"></div>
+    <div class="split">
+      <div class="list" id="list"></div>
+      <div class="preview" id="preview">
+        <img id="previewImg" draggable="false" />
+        <div class="preview-hint">Drag image to upload or chat</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="settings" id="settings">
+    <div class="field"><label>Text Hotkey</label><input id="sText" /></div>
+    <div class="field"><label>Voice Hotkey</label><input id="sVoice" /></div>
+    <div class="field"><label>Folders (separated by ;)</label><input id="sRoots" /></div>
+    <div class="field"><label>Excludes (separated by ,)</label><input id="sExcludes" /></div>
+    <div class="actions">
+      <button class="btn btn-sec" id="sCancel">Cancel</button>
+      <button class="btn btn-pri" id="sSave">Save Settings</button>
+    </div>
+  </div>
+  <div class="resize-grip" id="resizeGrip" title="Drag to resize"></div>
+</div>
+
+<script>
+let items = [], sel = 0, dragStart = null, dragPath = null, resizeStart = null;
+const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
+const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders");
+const listEl = document.getElementById("list"), previewEl = document.getElementById("preview");
+const previewImg = document.getElementById("previewImg"), settingsEl = document.getElementById("settings");
+
+function collapseBar(text = "") {
+  qEl.value = text;
+  shellEl.classList.remove("expanded");
+  barEl.classList.remove("open");
+  bodyEl.classList.remove("visible");
+  settingsEl.classList.remove("visible");
+  previewEl.classList.remove("visible");
+  pywebview.api.resize(46);
+  setTimeout(() => qEl.focus(), 30);
+}
+
+async function openSettingsView() {
+  const cfg = await pywebview.api.get_settings();
+  document.getElementById("sText").value = cfg.hotkeys.text || "";
+  document.getElementById("sVoice").value = cfg.hotkeys.voice || "";
+  document.getElementById("sRoots").value = (cfg.roots || []).join("; ");
+  document.getElementById("sExcludes").value = (cfg.excludes || []).join(", ");
+  shellEl.classList.add("expanded");
+  bodyEl.classList.remove("visible");
+  settingsEl.classList.add("visible");
+  barEl.classList.add("open");
+  pywebview.api.resize(200);
+}
+
+function renderResults(res) {
+  items = res.items || [];
+  sel = 0;
+  shellEl.classList.add("expanded");
+  settingsEl.classList.remove("visible");
+  bodyEl.classList.add("visible");
+  barEl.classList.add("open");
+  pywebview.api.resize(200);
+
+  foldersEl.innerHTML = "";
+  const flds = (res.folders || []).slice(0, 6);
+  foldersEl.classList.toggle("visible", flds.length > 0);
+  flds.forEach(f => {
+    const b = document.createElement("button");
+    b.className = "pill";
+    b.textContent = "📁 " + f.name;
+    b.onclick = async () => renderResults(await pywebview.api.open_folder(f.path));
+    foldersEl.appendChild(b);
+  });
+  drawList();
+}
+
+function drawList() {
+  listEl.innerHTML = "";
+  if (!items.length) {
+    listEl.innerHTML = '<div class="empty">No matching files found (check Settings > Folders or Reindex now)</div>';
+    previewEl.classList.remove("visible");
+    return;
+  }
+  items.forEach((it, i) => {
+    const row = document.createElement("div");
+    row.className = "row" + (i === sel ? " active" : "");
+    row.innerHTML = `<div class="row-name">${it.ext === "folder" ? "📁 " : ""}${it.name}</div><div class="row-path">${it.snippet || it.path}</div>`;
+    row.onclick = () => { sel = i; drawList(); };
+    row.ondblclick = () => pywebview.api.open_file(it.path);
+    row.onmousedown = e => { if (e.button === 0) { dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    listEl.appendChild(row);
+  });
+  updatePreview();
+}
+
+async function updatePreview() {
+  const it = items[sel];
+  if (!it) { previewEl.classList.remove("visible"); return; }
+  const dataUrl = await pywebview.api.preview_data(it.path);
+  if (dataUrl) {
+    previewImg.src = dataUrl;
+    previewImg.onmousedown = e => { if (e.button === 0) { dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    previewEl.classList.add("visible");
+  } else {
+    previewEl.classList.remove("visible");
+  }
+}
+
+window.addEventListener("mousemove", e => {
+  if (resizeStart) {
+    const nw = Math.max(320, resizeStart.w + (e.screenX - resizeStart.x));
+    const nh = Math.max(46, resizeStart.h + (e.screenY - resizeStart.y));
+    pywebview.api.resize_to(nw, nh);
+    return;
+  }
+  if (!dragStart || !dragPath) return;
+  if (Math.abs(e.screenX - dragStart[0]) + Math.abs(e.screenY - dragStart[1]) > 8) {
+    const p = dragPath; dragStart = null; dragPath = null;
+    pywebview.api.start_drag(p);
+  }
+});
+window.addEventListener("mouseup", () => { dragStart = null; dragPath = null; resizeStart = null; });
+document.getElementById("resizeGrip").addEventListener("mousedown", e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  resizeStart = { x: e.screenX, y: e.screenY, w: window.innerWidth, h: window.innerHeight };
+});
+
+qEl.addEventListener("keydown", async e => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (bodyEl.classList.contains("visible") && document.activeElement !== qEl) return;
+    renderResults(await pywebview.api.search(qEl.value));
+  } else if (e.key === "ArrowDown" && items.length) {
+    e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); drawList();
+  } else if (e.key === "ArrowUp" && items.length) {
+    e.preventDefault(); sel = Math.max(0, sel - 1); drawList();
+  }
+});
+
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape") pywebview.api.hide();
+  else if (e.ctrlKey && e.key === "Enter" && items[sel]) pywebview.api.reveal_file(items[sel].path);
+});
+
+document.getElementById("gearBtn").onclick = () => {
+  if (settingsEl.classList.contains("visible")) collapseBar(qEl.value);
+  else openSettingsView();
+};
+document.getElementById("sCancel").onclick = () => collapseBar(qEl.value);
+document.getElementById("sSave").onclick = async () => {
+  await pywebview.api.save_settings({
+    text: document.getElementById("sText").value,
+    voice: document.getElementById("sVoice").value,
+    roots: document.getElementById("sRoots").value,
+    excludes: document.getElementById("sExcludes").value,
+  });
+  collapseBar("");
+};
+</script>
+</body>
+</html>

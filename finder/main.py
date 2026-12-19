@@ -1,0 +1,130 @@
+import argparse
+import sys
+import threading
+import time
+from typing import Any
+
+from PIL import Image, ImageDraw
+import pystray
+
+from finder import config, db, hotkeys, scanner, search, ui, watcher, worker
+
+
+def _tray_image() -> Image.Image:
+    """Create a minimal 64x64 tray icon image in memory."""
+    img = Image.new("RGB", (64, 64), "#094771")
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((14, 14, 42, 42), outline="#ffffff", width=5)
+    draw.line((38, 38, 52, 52), fill="#ffffff", width=6)
+    return img
+
+
+def _start_tray(
+    cfg: dict[str, Any],
+    popup: ui.FinderPopup,
+    on_quit: Any,
+) -> pystray.Icon:
+    """Start the system tray icon with Settings, Reindex now, and Quit."""
+
+    def reindex() -> None:
+        def _job() -> None:
+            c = db.init_db(cfg["db_path"])
+            try:
+                scanner.scan(c, cfg["roots"], cfg["excludes"])
+            finally:
+                c.close()
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    def open_settings() -> None:
+        popup.dispatch(popup.open_settings_view)
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Open Search", lambda: popup.dispatch(popup.show), default=True),
+        pystray.MenuItem("Settings", lambda: open_settings()),
+        pystray.MenuItem("Reindex now", lambda: reindex()),
+        pystray.MenuItem("Quit", lambda: on_quit()),
+    )
+    icon = pystray.Icon("Finder", _tray_image(), "Finder", menu)
+    icon.run_detached()
+    return icon
+
+
+def _run_ui(cfg: dict[str, Any]) -> None:
+    """Launch popup UI, global hotkeys, filesystem watcher, and tray icon."""
+    conn = db.init_db(cfg["db_path"])
+    watch_conn = db.init_db(cfg["db_path"])
+    popup = ui.FinderPopup(conn, cfg=cfg)
+    observer, _ = watcher.start_watcher(watch_conn, cfg["roots"], cfg["excludes"])
+    bg = worker.BackgroundWorker(cfg["db_path"], idle_seconds=300.0)
+    bg.start()
+    hk = cfg["hotkeys"]
+    listener = hotkeys.start_hotkeys({
+        hk["text"]: lambda: popup.dispatch(popup.show),
+        hk["voice"]: lambda: popup.dispatch(popup.start_voice_search),
+    })
+
+    tray: pystray.Icon | None = None
+
+    def quit_app() -> None:
+        if tray is not None:
+            tray.stop()
+        popup.dispatch(popup.quit)
+
+    tray = _start_tray(cfg, popup, quit_app)
+    try:
+        popup.run()
+    finally:
+        bg.stop()
+        observer.stop()
+        observer.join(timeout=2)
+        listener.stop()
+        watch_conn.close()
+        conn.close()
+
+
+def _run_cli(argv: list[str]) -> int:
+    """Run CLI subcommands or launch the Finder UI."""
+    ap = argparse.ArgumentParser(prog="finder")
+    sub = ap.add_subparsers(dest="cmd")
+    p_scan = sub.add_parser("scan", help="Index folders")
+    p_scan.add_argument("roots", nargs="*")
+    p_search = sub.add_parser("search", help="Search indexed files")
+    p_search.add_argument("query", nargs="+")
+    sub.add_parser("ui", help="Launch popup UI, hotkeys, watcher, and tray")
+
+    args = ap.parse_args(argv)
+    if not args.cmd:
+        print("hello")
+        return 0
+
+    cfg = config.load()
+    if args.cmd == "ui":
+        _run_ui(cfg)
+        return 0
+
+    conn = db.init_db(cfg["db_path"])
+    try:
+        if args.cmd == "scan":
+            t0 = time.perf_counter()
+            count = scanner.scan(conn, args.roots or cfg["roots"], cfg["excludes"])
+            print(f"Indexed {count} files in {time.perf_counter() - t0:.2f}s")
+        elif args.cmd == "search":
+            t0 = time.perf_counter()
+            hits = search.by_name(conn, " ".join(args.query))
+            dt = (time.perf_counter() - t0) * 1000
+            for hit in hits:
+                print(hit["path"])
+            print(f"({len(hits)} results in {dt:.1f}ms)")
+    finally:
+        conn.close()
+    return 0
+
+
+def main() -> None:
+    """Entry point for Finder."""
+    raise SystemExit(_run_cli(sys.argv[1:]))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,6 @@
+*.db
+*.db-shm
+*.db-wal
+venv/
+__pycache__/
+config.local.json

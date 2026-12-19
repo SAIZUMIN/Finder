@@ -1,0 +1,190 @@
+import base64
+import ctypes
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import threading
+from typing import Any, Callable
+
+from PIL import Image
+import webview
+
+from finder import config, dnd, images, parser, search, voice
+
+
+class _JsApi:
+    """Bridge exposed to the pywebview HTML/CSS/JS frontend."""
+
+    def __init__(self, popup: "FinderPopup") -> None:
+        self._p = popup
+
+    def search(self, text: str) -> dict[str, Any]:
+        return self._p._run_search_payload(text)
+
+    def open_folder(self, path: str) -> dict[str, Any]:
+        items = search.by_folder_path(self._p.conn, path)
+        self._p.results = items
+        return {"items": items, "folders": []}
+
+    def preview_data(self, path: str) -> str:
+        if not path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            return ""
+        try:
+            with Image.open(path) as img:
+                img.thumbnail((220, 220))
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        except OSError:
+            return ""
+
+    def open_file(self, path: str) -> None:
+        if path and os.path.exists(path):
+            os.startfile(path)
+            self._p.hide()
+
+    def reveal_file(self, path: str) -> None:
+        if path and os.path.exists(path):
+            subprocess.Popen(["explorer", f"/select,{path}"])
+            self._p.hide()
+
+    def start_drag(self, path: str) -> bool:
+        return dnd.start_file_drag(path)
+
+    def get_settings(self) -> dict[str, Any]:
+        return self._p.cfg
+
+    def save_settings(self, data: dict[str, str]) -> bool:
+        self._p.cfg["hotkeys"]["text"] = data.get("text", "").strip() or "ctrl+alt+t"
+        self._p.cfg["hotkeys"]["voice"] = data.get("voice", "").strip() or "ctrl+alt+v"
+        self._p.cfg["roots"] = [s.strip() for s in data.get("roots", "").split(";") if s.strip()]
+        self._p.cfg["excludes"] = [s.strip() for s in data.get("excludes", "").split(",") if s.strip()]
+        config.save(self._p.cfg)
+        return True
+
+    def resize(self, height: int) -> None:
+        self._p._resize(self._p._w, height)
+
+    def resize_to(self, width: int, height: int) -> None:
+        self._p._resize(max(320, int(width)), max(46, int(height)))
+
+    def hide(self) -> None:
+        self._p.hide()
+
+
+class FinderPopup:
+    """Modern pywebview Spotlight-style search popup."""
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        on_search: Callable[[str], list[dict[str, Any]]] | None = None,
+        cfg: dict[str, Any] | None = None,
+    ) -> None:
+        self.conn = conn
+        self.cfg = cfg if cfg is not None else config.load()
+        self.on_search = on_search or self._default_search
+        self.results: list[dict[str, Any]] = []
+        self.window: webview.Window | None = None
+        self._w = 700
+        self._h = 46
+
+    def dispatch(self, fn: Callable[[], None]) -> None:
+        """Execute a UI callback (pywebview window methods are thread-safe)."""
+        fn()
+
+    def _screen_x(self) -> int:
+        return max(0, (ctypes.windll.user32.GetSystemMetrics(0) - 700) // 2) if os.name == "nt" else 200
+
+    def _resize(self, width: int, height: int) -> None:
+        self._w = width
+        self._h = height
+        if self.window is None:
+            return
+        if os.name == "nt" and getattr(self.window, "native", None):
+            try:
+                hwnd = int(self.window.native.Handle.ToInt64())
+                u32 = ctypes.windll.user32
+                dpi = u32.GetDpiForWindow(hwnd) or 96
+                pw = int(round(width * dpi / 96.0))
+                ph = int(round(height * dpi / 96.0))
+                # SWP_NOMOVE (0x2) | SWP_NOZORDER (0x4) | SWP_NOACTIVATE (0x10)
+                u32.SetWindowPos(hwnd, 0, 0, 0, pw, ph, 0x0002 | 0x0004 | 0x0010)
+                return
+            except Exception:
+                pass
+        self.window.resize(width, height)
+
+    def show(self, initial_text: str = "") -> None:
+        """Show compact search bar (output box stays hidden until Enter)."""
+        if self.window is not None:
+            self.window.show()
+            self.window.evaluate_js(f"collapseBar({json.dumps(initial_text)})")
+
+    def hide(self) -> None:
+        """Hide the popup window."""
+        if self.window is not None:
+            self.window.hide()
+
+    def start_voice_search(self) -> None:
+        """Show Listening state, transcribe voice in background, and run query."""
+        self.show("Listening...")
+
+        def _worker() -> None:
+            text = voice.record_and_transcribe()
+            if self.window is not None:
+                self.window.evaluate_js(f"qEl.value = {json.dumps(text)}")
+            if text:
+                payload = self._run_search_payload(text)
+                if self.window is not None:
+                    self.window.evaluate_js(f"renderResults({json.dumps(payload)})")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _default_search(self, text: str) -> list[dict[str, Any]]:
+        q = parser.parse(text)
+        if q.mode == "content":
+            return search.by_content(self.conn, q.name)
+        if q.mode == "image":
+            return search.by_image(self.conn, images.embed_text(q.name))
+        return search.by_name(self.conn, q.name, exts=q.exts, since=q.since, folder=q.folder)
+
+    def _run_search_payload(self, text: str) -> dict[str, Any]:
+        items = self.on_search(text)
+        self.results = items
+        folders = [it for it in items if it["ext"] == "folder"][:6]
+        return {"items": items, "folders": folders}
+
+    def run_query(self, text: str) -> None:
+        """Execute search and update results (also callable in tests)."""
+        payload = self._run_search_payload(text)
+        if self.window is not None:
+            self.window.evaluate_js(f"renderResults({json.dumps(payload)})")
+
+    def open_folder_contents(self, folder_path: str) -> None:
+        """Load files inside folder_path into results."""
+        self.results = search.by_folder_path(self.conn, folder_path)
+
+    def open_settings_view(self) -> None:
+        """Open the modern HTML/CSS settings view."""
+        if self.window is not None:
+            self.window.show()
+            self.window.evaluate_js("openSettingsView()")
+
+    def run(self) -> None:
+        """Create and start the pywebview window loop."""
+        html_path = Path(__file__).with_name("ui.html")
+        self.window = webview.create_window(
+            "Finder", html=html_path.read_text(encoding="utf-8"), js_api=_JsApi(self),
+            width=700, height=46, x=self._screen_x(), y=90,
+            frameless=True, on_top=True, background_color="#0b0c10", hidden=True,
+        )
+        webview.start(self.show)
+
+    def quit(self) -> None:
+        """Close the pywebview window."""
+        if self.window is not None:
+            self.window.destroy()
