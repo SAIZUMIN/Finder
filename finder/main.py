@@ -1,6 +1,7 @@
 import argparse
 import ctypes
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -25,8 +26,9 @@ def _start_tray(
     cfg: dict[str, Any],
     popup: ui.FinderPopup,
     on_quit: Any,
+    on_restart: Any = None,
 ) -> pystray.Icon:
-    """Start the system tray icon with Settings, Reindex now, and Quit."""
+    """Start the system tray icon with Settings, Reindex now, Restart, and Quit."""
 
     def reindex() -> None:
         def _job() -> None:
@@ -45,6 +47,7 @@ def _start_tray(
         pystray.MenuItem("Open Search", lambda: popup.dispatch(popup.show), default=True),
         pystray.MenuItem("Settings", lambda: open_settings()),
         pystray.MenuItem("Reindex now", lambda: reindex()),
+        pystray.MenuItem("Restart Finder", lambda: on_restart() if on_restart else None),
         pystray.MenuItem("Quit", lambda: on_quit()),
     )
     icon = pystray.Icon("Finder", _tray_image(), "Finder", menu)
@@ -107,7 +110,15 @@ def _run_ui(cfg: dict[str, Any]) -> None:
             tray.stop()
         popup.dispatch(popup.quit)
 
-    tray = _start_tray(cfg, popup, quit_app)
+    def restart_app() -> None:
+        if os.name == "nt" and mutex:
+            k32 = ctypes.WinDLL("kernel32")
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            k32.CloseHandle(mutex)
+        subprocess.Popen([sys.executable, "-m", "finder.main", "ui"], cwd=os.getcwd())
+        quit_app()
+
+    tray = _start_tray(cfg, popup, quit_app, restart_app)
     try:
         popup.run()
     finally:
