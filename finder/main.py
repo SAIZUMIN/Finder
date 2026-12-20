@@ -1,4 +1,6 @@
 import argparse
+import ctypes
+import os
 import sys
 import threading
 import time
@@ -50,8 +52,24 @@ def _start_tray(
     return icon
 
 
+def _acquire_single_instance() -> Any:
+    """Ensure only one Finder UI instance runs at a time on Windows."""
+    if os.name != "nt":
+        return True
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    handle = k32.CreateMutexW(None, False, "Local\\FinderSingleInstanceMutex")
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        return None
+    return handle
+
+
 def _run_ui(cfg: dict[str, Any]) -> None:
     """Launch popup UI, global hotkeys, filesystem watcher, and tray icon."""
+    mutex = _acquire_single_instance()
+    if not mutex:
+        print("Finder is already running.")
+        return
     conn = db.init_db(cfg["db_path"])
     watch_conn = db.init_db(cfg["db_path"])
     popup = ui.FinderPopup(conn, cfg=cfg)
