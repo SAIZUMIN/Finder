@@ -17,6 +17,8 @@ KIND_MAP: dict[str, list[str]] = {
     "video": ["mp4", "mkv", "mov", "avi", "webm"],
     "audio": ["mp3", "wav", "m4a", "flac", "ogg"],
     "text": ["txt", "md"],
+    "app": ["lnk", "exe", "url", "appref-ms"],
+    "apps": ["lnk", "exe", "url", "appref-ms"],
 }
 
 EXPLICIT_EXTS = {"png", "jpg", "jpeg", "webp", "heic", "pdf", "docx", "doc", "xlsx", "csv", "txt", "mp4", "mp3"}
@@ -27,7 +29,7 @@ DATE_RE = re.compile(
 FOLDER_TAIL_RE = re.compile(r"\s+in\s+([A-Za-z0-9_ .-]+)$", re.IGNORECASE)
 FOLDER_HEAD_RE = re.compile(r"^in\s+([A-Za-z0-9_.-]+)\b", re.IGNORECASE)
 IMAGE_SEMANTIC_RE = re.compile(r"^(?:photo|picture|image)\s+of\s+(.+)$", re.IGNORECASE)
-FILLER_WORDS = {"find", "search", "show", "me", "files", "file"}
+FILLER_WORDS = {"find", "/find", "search", "show", "me", "files", "file"}
 
 
 @dataclass

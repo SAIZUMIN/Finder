@@ -12,7 +12,7 @@ from typing import Any, Callable
 from PIL import Image
 import webview
 
-from finder import config, dnd, images, parser, search, voice
+from finder import config, dnd, images, parser, scanner, search, voice
 
 
 class _JsApi:
@@ -31,7 +31,10 @@ class _JsApi:
         return {"items": items, "folders": folders}
 
     def preview_data(self, path: str) -> str:
-        if not path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+        low = path.lower()
+        if low.endswith((".lnk", ".exe", ".url", ".appref-ms")):
+            return dnd.extract_icon_data(path)
+        if not low.endswith((".jpg", ".jpeg", ".png", ".webp")):
             return ""
         try:
             with Image.open(path) as img:
@@ -161,6 +164,9 @@ class FinderPopup:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _default_search(self, text: str) -> list[dict[str, Any]]:
+        if text.strip().lower() == "/scan":
+            count = scanner.scan(self.conn, self.cfg["roots"], self.cfg["excludes"])
+            return [{"path": "", "name": f"Reindexed {count} files & apps", "ext": "info", "size": 0, "modified": 0}]
         q = parser.parse(text)
         if q.mode == "content":
             return search.by_content(self.conn, q.name)
@@ -170,6 +176,9 @@ class FinderPopup:
 
     def _run_search_payload(self, text: str) -> dict[str, Any]:
         items = self.on_search(text)
+        for it in items:
+            if it["ext"] in ("lnk", "exe", "url", "appref-ms"):
+                it["icon"] = dnd.extract_icon_data(it["path"])
         self.results = items
         folders = [it for it in items if it["ext"] == "folder"][:6]
         return {"items": items, "folders": folders}

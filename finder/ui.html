@@ -48,8 +48,10 @@
   .list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; scrollbar-width: none; }
   .list::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; width: 0; height: 0; }
   .row {
-    padding: 8px 10px; border-radius: 10px; cursor: grab; display: flex; flex-direction: column; gap: 2px;
+    padding: 8px 10px; border-radius: 10px; cursor: grab; display: flex; align-items: center; gap: 10px;
   }
+  .row-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .app-ico { width: 24px; height: 24px; flex-shrink: 0; border-radius: 4px; }
   .row:hover { background: #1c2029; }
   .row.active { background: #243b55; }
   .row-name { font-size: 13px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -225,7 +227,10 @@ function drawList() {
   items.forEach((it, i) => {
     const row = document.createElement("div");
     row.className = "row" + (i === sel ? " active" : "");
-    row.innerHTML = `<div class="row-name">${it.ext === "folder" ? "📁 " : ""}${it.name}</div><div class="row-path">${it.snippet || it.path}</div>`;
+    const isApp = ["lnk", "exe", "url", "appref-ms"].includes(it.ext);
+    const label = isApp ? it.name.replace(/\.(lnk|url|appref-ms)$/i, "") : it.name;
+    const ico = it.icon ? `<img class="app-ico" src="${it.icon}" />` : (it.ext === "folder" ? "📁 " : (isApp ? "🚀 " : ""));
+    row.innerHTML = `${it.icon ? ico : ""}<div class="row-text"><div class="row-name">${it.icon ? "" : ico}${label}</div><div class="row-path">${it.snippet || it.path}</div></div>`;
     row.onclick = () => { sel = i; drawList(); };
     row.ondblclick = () => {
       if (it.ext === "folder") enterFolder(it.path);

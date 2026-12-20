@@ -1,7 +1,11 @@
+import base64
 import ctypes
-from ctypes import POINTER, Structure, WINFUNCTYPE, byref, c_long, c_uint, c_ulong, c_void_p
+from ctypes import POINTER, Structure, WINFUNCTYPE, byref, c_int, c_long, c_uint, c_ulong, c_void_p
 from ctypes import wintypes
+import io
 import os
+
+from PIL import Image
 
 
 DROPEFFECT_COPY = 1
@@ -95,3 +99,59 @@ def start_file_drag(path: str) -> bool:
         vtbl_ptr = ctypes.cast(p_do, POINTER(c_void_p))[0]
         rel_addr = ctypes.cast(vtbl_ptr, POINTER(c_void_p))[2]
         REF(rel_addr)(p_do)
+
+
+class _SHFILEINFO(Structure):
+    _fields_ = [("hIcon", c_void_p), ("iIcon", c_int), ("dwAttributes", wintypes.DWORD),
+                ("szDisplayName", wintypes.WCHAR * 260), ("szTypeName", wintypes.WCHAR * 80)]
+
+
+class _ICONINFO(Structure):
+    _fields_ = [("fIcon", wintypes.BOOL), ("xHotspot", wintypes.DWORD), ("yHotspot", wintypes.DWORD),
+                ("hbmMask", c_void_p), ("hbmColor", c_void_p)]
+
+
+class _BMIH(Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", c_long), ("biHeight", c_long),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", c_long), ("biYPelsPerMeter", c_long),
+                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+def extract_icon_data(path: str) -> str:
+    """Extract the Windows Shell icon of an app/shortcut as a base64 PNG data URL."""
+    if os.name != "nt" or not path or not os.path.exists(path):
+        return ""
+    s32, u32, g32 = ctypes.windll.shell32, ctypes.windll.user32, ctypes.windll.gdi32
+    u32.GetIconInfo.argtypes = [c_void_p, POINTER(_ICONINFO)]
+    u32.DestroyIcon.argtypes = [c_void_p]
+    u32.GetDC.argtypes = [c_void_p]
+    u32.GetDC.restype = c_void_p
+    u32.ReleaseDC.argtypes = [c_void_p, c_void_p]
+    g32.GetDIBits.argtypes = [c_void_p, c_void_p, c_uint, c_uint, c_void_p, c_void_p, c_uint]
+    g32.DeleteObject.argtypes = [c_void_p]
+
+    sfi = _SHFILEINFO()
+    if not s32.SHGetFileInfoW(os.path.abspath(path), 0, byref(sfi), ctypes.sizeof(sfi), 0x100) or not sfi.hIcon:
+        return ""
+    ii = _ICONINFO()
+    try:
+        if not u32.GetIconInfo(sfi.hIcon, byref(ii)) or not ii.hbmColor:
+            return ""
+        bmi = _BMIH(biSize=ctypes.sizeof(_BMIH), biWidth=32, biHeight=-32, biPlanes=1, biBitCount=32)
+        buf = (ctypes.c_ubyte * (32 * 32 * 4))()
+        hdc = u32.GetDC(None)
+        g32.GetDIBits(hdc, ii.hbmColor, 0, 32, buf, byref(bmi), 0)
+        u32.ReleaseDC(None, hdc)
+        img = Image.frombuffer("RGBA", (32, 32), bytes(buf), "raw", "BGRA", 0, 1)
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+    finally:
+        if ii.hbmColor:
+            g32.DeleteObject(ii.hbmColor)
+        if ii.hbmMask:
+            g32.DeleteObject(ii.hbmMask)
+        u32.DestroyIcon(sfi.hIcon)

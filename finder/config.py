@@ -6,6 +6,13 @@ from typing import Any
 CONFIG_PATH = Path("config.json")
 LOCAL_CONFIG_PATH = Path("config.local.json")
 
+def _safe_exists(p: Path) -> bool:
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
 def _default_roots() -> list[str]:
     home = Path.home()
     candidates = [
@@ -14,8 +21,10 @@ def _default_roots() -> list[str]:
         home / "Downloads",
         home / "OneDrive" / "Documents",
         home / "OneDrive" / "Desktop",
+        Path(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs"),
+        home / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs",
     ]
-    return [str(p) for p in candidates if p.exists()] or [str(home / "Documents")]
+    return [str(p) for p in candidates if _safe_exists(p)] or [str(home / "Documents")]
 
 
 DEFAULT_CONFIG: dict[str, Any] = {

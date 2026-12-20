@@ -96,3 +96,7 @@ def test_parse_whisper_punctuation_and_multiword_folder() -> None:
     q2 = parse("server.js in enrollment api")
     assert q2.name == "server.js"
     assert q2.folder == "enrollment api"
+
+    q3 = parse("/find app chrome")
+    assert q3.name == "chrome"
+    assert q3.exts == ["lnk", "exe", "url", "appref-ms"]
