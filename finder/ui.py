@@ -12,7 +12,7 @@ from typing import Any, Callable
 from PIL import Image
 import webview
 
-from finder import config, dnd, images, parser, scanner, search, voice
+from finder import config, dnd, history, images, parser, scanner, search, voice
 
 
 class _JsApi:
@@ -47,7 +47,11 @@ class _JsApi:
 
     def open_file(self, path: str) -> None:
         if path and os.path.exists(path):
+            history.record_open(self._p.conn, path)
             os.startfile(path)
+
+    def get_stats(self) -> dict[str, Any]:
+        return history.get_stats(self._p.conn)
 
     def reveal_file(self, path: str) -> None:
         if path and os.path.exists(path):
@@ -172,6 +176,10 @@ class FinderPopup:
             return search.by_content(self.conn, q.name)
         if q.mode == "image":
             return search.by_image(self.conn, images.embed_text(q.name))
+        if q.mode == "recent":
+            return history.by_recent(self.conn, exts=q.exts, name_filter=q.name)
+        if q.mode == "stat":
+            return [{"path": "", "name": "__STAT__", "ext": "stat", "size": 0, "modified": 0}]
         return search.by_name(self.conn, q.name, exts=q.exts, since=q.since, folder=q.folder)
 
     def _run_search_payload(self, text: str) -> dict[str, Any]:

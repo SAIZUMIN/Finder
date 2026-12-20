@@ -19,6 +19,8 @@ KIND_MAP: dict[str, list[str]] = {
     "text": ["txt", "md"],
     "app": ["lnk", "exe", "url", "appref-ms"],
     "apps": ["lnk", "exe", "url", "appref-ms"],
+    "docs": ["docx", "doc", "pdf"],
+    "pdfs": ["pdf"],
 }
 
 EXPLICIT_EXTS = {"png", "jpg", "jpeg", "webp", "heic", "pdf", "docx", "doc", "xlsx", "csv", "txt", "mp4", "mp3"}
@@ -29,6 +31,7 @@ DATE_RE = re.compile(
 FOLDER_TAIL_RE = re.compile(r"\s+in\s+([A-Za-z0-9_ .-]+)$", re.IGNORECASE)
 FOLDER_HEAD_RE = re.compile(r"^in\s+([A-Za-z0-9_.-]+)\b", re.IGNORECASE)
 IMAGE_SEMANTIC_RE = re.compile(r"^(?:photo|picture|image)\s+of\s+(.+)$", re.IGNORECASE)
+RECENT_RE = re.compile(r"^(?:last\s+open(?:ed)?|recent(?:ly\s+open(?:ed)?)?)(?:\s+(.*))?$", re.IGNORECASE)
 FILLER_WORDS = {"find", "/find", "search", "show", "me", "files", "file"}
 
 
@@ -68,6 +71,26 @@ def parse(text: str) -> Query:
 
     if raw.lower().startswith("about "):
         return Query(name=raw[6:].strip(), mode="content")
+
+    if raw.lower() in ("/stat", "/stats", "stat", "stats"):
+        return Query(name="", mode="stat")
+
+    rec_match = RECENT_RE.match(raw)
+    if rec_match:
+        tail = (rec_match.group(1) or "").strip()
+        exts: list[str] = []
+        kept_rec: list[str] = []
+        for tok in tail.split():
+            low = tok.strip(".,!?;:").lower()
+            if low in FILLER_WORDS:
+                continue
+            if low in EXPLICIT_EXTS:
+                exts.append(low)
+            elif low in KIND_MAP:
+                exts.extend(KIND_MAP[low])
+            else:
+                kept_rec.append(tok.strip(".,!?;:"))
+        return Query(name=" ".join(kept_rec), exts=exts or None, mode="recent")
 
     since, rest = extract_date(raw)
 

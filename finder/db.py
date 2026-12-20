@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS image_vecs (
     modified REAL NOT NULL,
     vec BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    opened_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_history_opened_at ON history(opened_at DESC);
 """
 
 

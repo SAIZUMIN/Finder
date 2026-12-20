@@ -55,7 +55,9 @@
   .row:hover { background: #1c2029; }
   .row.active { background: #243b55; }
   .row-name { font-size: 13px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row-path { font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-sub { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .row-path { flex: 1; min-width: 0; font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-time { flex-shrink: 0; width: 132px; text-align: right; font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums; }
   .empty { padding: 16px; color: #94a3b8; font-size: 13px; text-align: center; }
   .preview {
     width: 200px; flex-shrink: 0; background: #1a1d24; border: 1px solid #2b303b;
@@ -81,6 +83,16 @@
   .btn-sec { background: #232732; color: #e2e8f0; }
   .btn-pri { background: #2563eb; color: #ffffff; }
   .btn-pri:hover { background: #1d4ed8; }
+  .stat-wrap { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: none; }
+  .stat-wrap::-webkit-scrollbar { display: none; }
+  .stat-kpis { display: flex; gap: 8px; }
+  .kpi { flex: 1; background: #161920; border: 1px solid #262b36; border-radius: 8px; padding: 8px 10px; }
+  .kpi-num { font-size: 18px; font-weight: 700; color: #60a5fa; }
+  .kpi-lbl { font-size: 11px; color: #94a3b8; }
+  .stat-sec { font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 2px; }
+  .stat-bar-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .stat-bar-bg { flex: 1; height: 8px; background: #1f2430; border-radius: 4px; overflow: hidden; }
+  .stat-bar-fill { height: 100%; background: #3b82f6; border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -185,7 +197,7 @@ function goBack() {
   renderResults(navStack.pop(), { resetHistory: false });
 }
 
-function renderResults(res, opts = {}) {
+async function renderResults(res, opts = {}) {
   if (opts.resetHistory) navStack = [];
   currentRes = res;
   items = res.items || [];
@@ -196,6 +208,17 @@ function renderResults(res, opts = {}) {
   bodyEl.classList.add("visible");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
+
+  if (items.length === 1 && items[0].ext === "stat") {
+    foldersEl.classList.remove("visible");
+    previewEl.classList.remove("visible");
+    const st = await pywebview.api.get_stats();
+    const maxCnt = st.top.length ? st.top[0].count : 1;
+    const topHtml = st.top.map(t => `<div class="stat-bar-row"><span style="width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.name}</span><div class="stat-bar-bg"><div class="stat-bar-fill" style="width:${Math.round(t.count*100/maxCnt)}%"></div></div><span>${t.count}</span></div>`).join("") || '<div class="empty">No opens recorded yet</div>';
+    const recHtml = st.recent.map(r => `<div class="row-path">${r.time} — ${r.name}</div>`).join("");
+    listEl.innerHTML = `<div class="stat-wrap"><div class="stat-kpis"><div class="kpi"><div class="kpi-num">${st.today}</div><div class="kpi-lbl">Opened Today</div></div><div class="kpi"><div class="kpi-num">${st.total}</div><div class="kpi-lbl">Total Opens</div></div></div><div class="stat-sec">Most Opened</div>${topHtml}<div class="stat-sec">Recent Activity</div>${recHtml}</div>`;
+    return;
+  }
 
   foldersEl.innerHTML = "";
   const flds = (res.folders || []).slice(0, 6);
@@ -217,6 +240,16 @@ function renderResults(res, opts = {}) {
   drawList();
 }
 
+function fmtDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  let h = d.getHours();
+  const ap = h >= 12 ? "pm" : "am";
+  h = h % 12 || 12;
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${h}:${pad(d.getMinutes())} ${ap}`;
+}
+
 function drawList() {
   listEl.innerHTML = "";
   if (!items.length) {
@@ -230,7 +263,10 @@ function drawList() {
     const isApp = ["lnk", "exe", "url", "appref-ms"].includes(it.ext);
     const label = isApp ? it.name.replace(/\.(lnk|url|appref-ms)$/i, "") : it.name;
     const ico = it.icon ? `<img class="app-ico" src="${it.icon}" />` : (it.ext === "folder" ? "📁 " : (isApp ? "🚀 " : ""));
-    row.innerHTML = `${it.icon ? ico : ""}<div class="row-text"><div class="row-name">${it.icon ? "" : ico}${label}</div><div class="row-path">${it.snippet || it.path}</div></div>`;
+    const sub = it.snippet || it.path;
+    const tStr = it.modified && !it.snippet ? fmtDate(it.modified) : "";
+    row.title = `${label}\n${it.path}${tStr ? "\n" + tStr : ""}`;
+    row.innerHTML = `${it.icon ? ico : ""}<div class="row-text"><div class="row-name">${it.icon ? "" : ico}${label}</div><div class="row-sub"><div class="row-path">${sub}</div>${tStr ? `<div class="row-time">${tStr}</div>` : ""}</div></div>`;
     row.onclick = () => { sel = i; drawList(); };
     row.ondblclick = () => {
       if (it.ext === "folder") enterFolder(it.path);
