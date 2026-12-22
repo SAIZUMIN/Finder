@@ -21,6 +21,7 @@ def _default_roots() -> list[str]:
         home / "Downloads",
         home / "OneDrive" / "Documents",
         home / "OneDrive" / "Desktop",
+        home / "OneDrive" / "Pictures",
         Path(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs"),
         home / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs",
     ]

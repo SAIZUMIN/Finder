@@ -76,11 +76,64 @@ class _JsApi:
     def get_settings(self) -> dict[str, Any]:
         return self._p.cfg
 
-    def save_settings(self, data: dict[str, str]) -> bool:
-        self._p.cfg["hotkeys"]["text"] = data.get("text", "").strip() or "ctrl+alt+t"
-        self._p.cfg["hotkeys"]["voice"] = data.get("voice", "").strip() or "ctrl+alt+v"
-        self._p.cfg["roots"] = [s.strip() for s in data.get("roots", "").split(";") if s.strip()]
-        self._p.cfg["excludes"] = [s.strip() for s in data.get("excludes", "").split(",") if s.strip()]
+    def suggest_paths(self, query: str) -> list[str]:
+        raw = os.path.expanduser(query.strip())
+        if not raw:
+            home = Path.home()
+            candidates = [
+                home / "Pictures",
+                home / "OneDrive" / "Pictures",
+                home / "Documents",
+                home / "Desktop",
+                home / "Downloads",
+                home / "Videos",
+                home / "Music",
+            ]
+            return [str(p) for p in candidates if p.is_dir()][:8]
+
+        if len(raw) == 2 and raw[1] == ":" and raw[0].isalpha():
+            raw += os.sep
+
+        if raw.endswith(("\\", "/")) and os.path.isdir(raw):
+            parent, prefix = Path(raw), ""
+        else:
+            p = Path(raw)
+            parent, prefix = p.parent, p.name.lower()
+
+        if not parent.is_dir():
+            return []
+
+        exact: list[str] = []
+        partial: list[str] = []
+        try:
+            with os.scandir(parent) as it:
+                for entry in it:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    name = entry.name
+                    if name.startswith(".") or name in ("$RECYCLE.BIN", "System Volume Information"):
+                        continue
+                    nl = name.lower()
+                    if not prefix or nl.startswith(prefix):
+                        exact.append(entry.path)
+                    elif prefix in nl:
+                        partial.append(entry.path)
+        except OSError:
+            return []
+
+        exact.sort(key=str.lower)
+        partial.sort(key=str.lower)
+        return (exact + partial)[:8]
+
+    def save_settings(self, data: dict[str, Any]) -> bool:
+        self._p.cfg["hotkeys"]["text"] = str(data.get("text", "")).strip() or "ctrl+alt+t"
+        self._p.cfg["hotkeys"]["voice"] = str(data.get("voice", "")).strip() or "ctrl+alt+v"
+        raw_roots = data.get("roots", "")
+        if isinstance(raw_roots, list):
+            self._p.cfg["roots"] = [str(s).strip() for s in raw_roots if str(s).strip()]
+        else:
+            self._p.cfg["roots"] = [s.strip() for s in str(raw_roots).split(";") if s.strip()]
+        self._p.cfg["excludes"] = [s.strip() for s in str(data.get("excludes", "")).split(",") if s.strip()]
         config.save(self._p.cfg)
         if self._p.on_settings_saved is not None:
             self._p.on_settings_saved(self._p.cfg)

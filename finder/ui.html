@@ -83,6 +83,41 @@
   .btn-sec { background: #232732; color: #e2e8f0; }
   .btn-pri { background: #2563eb; color: #ffffff; }
   .btn-pri:hover { background: #1d4ed8; }
+  .roots-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; overflow: hidden; min-height: 30px; }
+  .roots-row.show-all { flex-wrap: wrap; overflow: visible; }
+  .root-chip {
+    display: inline-flex; align-items: center; gap: 5px; background: #1c2028;
+    border: 1px solid #2e3440; border-radius: 8px; padding: 4px 8px; font-size: 12px;
+    color: #e2e8f0; white-space: nowrap; flex-shrink: 0; max-width: 210px;
+  }
+  .root-chip svg { flex-shrink: 0; color: #60a5fa; }
+  .root-txt { overflow: hidden; text-overflow: ellipsis; }
+  .root-del {
+    border: none; background: transparent; color: #94a3b8; cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 0 2px; flex-shrink: 0;
+  }
+  .root-del:hover { color: #f87171; }
+  .root-btn {
+    border: 1px solid #303746; background: #1f2430; color: #e2e8f0; border-radius: 8px;
+    padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .root-btn:hover { background: #2a3242; border-color: #4b5563; }
+  .root-add-btn { border-color: #2563eb; color: #93c5fd; }
+  .add-wrap { display: none; flex-direction: column; gap: 4px; margin-top: 4px; position: relative; }
+  .add-wrap.visible { display: flex; }
+  .add-row { display: flex; gap: 6px; align-items: center; }
+  .add-row input { flex: 1; }
+  .suggest-list {
+    background: #14171f; border: 1px solid #2e3440; border-radius: 8px;
+    max-height: 120px; overflow-y: auto; display: none; flex-direction: column; scrollbar-width: none;
+  }
+  .suggest-list::-webkit-scrollbar { display: none; }
+  .suggest-list.visible { display: flex; }
+  .suggest-item {
+    display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px;
+    color: #e2e8f0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .suggest-item:hover, .suggest-item.active { background: #243b55; }
   .stat-wrap { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: none; }
   .stat-wrap::-webkit-scrollbar { display: none; }
   .stat-kpis { display: flex; gap: 8px; }
@@ -130,7 +165,18 @@
   <div class="settings" id="settings">
     <div class="field"><label>Text Hotkey</label><input id="sText" /></div>
     <div class="field"><label>Voice Hotkey</label><input id="sVoice" /></div>
-    <div class="field"><label>Folders (separated by ;)</label><input id="sRoots" /></div>
+    <div class="field">
+      <label>Folders</label>
+      <div class="roots-row" id="rootsRow"></div>
+      <div class="add-wrap" id="addWrap">
+        <div class="add-row">
+          <input id="addRootIn" placeholder="Type folder path (e.g. C:\Users\jodel\Pictures)..." autocomplete="off" />
+          <button class="root-btn root-add-btn" id="addRootOk" type="button">Add</button>
+          <button class="root-btn" id="addRootCancel" type="button">Cancel</button>
+        </div>
+        <div class="suggest-list" id="suggestList"></div>
+      </div>
+    </div>
     <div class="field"><label>Excludes (separated by ,)</label><input id="sExcludes" /></div>
     <div class="actions">
       <button class="btn btn-sec" id="sCancel">Cancel</button>
@@ -142,10 +188,13 @@
 
 <script>
 let items = [], sel = 0, hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPath = null, resizeStart = null;
+let rootsList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1;
 const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
 const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders");
 const listEl = document.getElementById("list"), previewEl = document.getElementById("preview");
 const previewImg = document.getElementById("previewImg"), settingsEl = document.getElementById("settings");
+const rootsRowEl = document.getElementById("rootsRow"), addWrapEl = document.getElementById("addWrap");
+const addRootIn = document.getElementById("addRootIn"), suggestListEl = document.getElementById("suggestList");
 
 function collapseBar(text = "") {
   qEl.value = text;
@@ -174,17 +223,139 @@ function closeSettingsView() {
   }
 }
 
+const FOLDER_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+
+function makeRootChip(p, idx) {
+  const chip = document.createElement("div");
+  chip.className = "root-chip";
+  chip.title = p;
+  const label = p.split(/[\\/]/).filter(Boolean).pop() || p;
+  chip.innerHTML = `${FOLDER_SVG}<span class="root-txt">${label}</span>`;
+  const del = document.createElement("button");
+  del.className = "root-del";
+  del.type = "button";
+  del.textContent = "×";
+  del.title = "Remove";
+  del.onclick = () => { rootsList.splice(idx, 1); renderRoots(); };
+  chip.appendChild(del);
+  return chip;
+}
+
+function makeAddBtn() {
+  const btn = document.createElement("button");
+  btn.className = "root-btn root-add-btn";
+  btn.type = "button";
+  btn.textContent = "+ Add";
+  btn.onclick = () => openAddRoot();
+  return btn;
+}
+
+function renderRoots() {
+  rootsRowEl.innerHTML = "";
+  rootsRowEl.classList.toggle("show-all", rootsShowAll);
+
+  if (rootsShowAll) {
+    rootsList.forEach((p, i) => rootsRowEl.appendChild(makeRootChip(p, i)));
+    const less = document.createElement("button");
+    less.className = "root-btn";
+    less.type = "button";
+    less.textContent = "Show less";
+    less.onclick = () => { rootsShowAll = false; renderRoots(); };
+    rootsRowEl.appendChild(less);
+    rootsRowEl.appendChild(makeAddBtn());
+    return;
+  }
+
+  const addBtn = makeAddBtn();
+  const chips = rootsList.map((p, i) => makeRootChip(p, i));
+  chips.forEach(c => rootsRowEl.appendChild(c));
+  const showBtn = document.createElement("button");
+  showBtn.className = "root-btn";
+  showBtn.type = "button";
+  showBtn.textContent = "Show all (+99)";
+  rootsRowEl.appendChild(showBtn);
+  rootsRowEl.appendChild(addBtn);
+
+  const avail = rootsRowEl.clientWidth || 560;
+  const gap = 6;
+  const addW = addBtn.offsetWidth + gap;
+  const showW = showBtn.offsetWidth + gap;
+  let used = 0, hidden = 0;
+
+  chips.forEach((chip, i) => {
+    const cw = chip.offsetWidth + gap;
+    const reserve = (i < chips.length - 1 ? showW : 0) + addW;
+    if (hidden === 0 && (i === 0 || used + cw + reserve <= avail)) {
+      used += cw;
+    } else {
+      chip.style.display = "none";
+      hidden++;
+    }
+  });
+
+  if (hidden > 0) {
+    showBtn.textContent = `Show all (+${hidden})`;
+    showBtn.onclick = () => { rootsShowAll = true; renderRoots(); };
+  } else {
+    showBtn.remove();
+  }
+}
+
+async function openAddRoot() {
+  addWrapEl.classList.add("visible");
+  addRootIn.value = "";
+  await refreshSuggestions("");
+  addRootIn.focus();
+}
+
+function closeAddRoot() {
+  addWrapEl.classList.remove("visible");
+  suggestListEl.classList.remove("visible");
+  suggestItems = [];
+  suggestSel = -1;
+}
+
+function commitAddRoot(val) {
+  const clean = (val || "").trim().replace(/[\\/]+$/, "");
+  if (clean && !rootsList.some(r => r.toLowerCase() === clean.toLowerCase())) {
+    rootsList.push(clean);
+  }
+  closeAddRoot();
+  renderRoots();
+}
+
+async function refreshSuggestions(val) {
+  suggestItems = await pywebview.api.suggest_paths(val);
+  suggestSel = -1;
+  drawSuggestions();
+}
+
+function drawSuggestions() {
+  suggestListEl.innerHTML = "";
+  suggestListEl.classList.toggle("visible", suggestItems.length > 0);
+  suggestItems.forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "suggest-item" + (i === suggestSel ? " active" : "");
+    row.innerHTML = `${FOLDER_SVG}<span>${p}</span>`;
+    row.onmousedown = e => { e.preventDefault(); commitAddRoot(p); };
+    suggestListEl.appendChild(row);
+  });
+}
+
 async function openSettingsView() {
   const cfg = await pywebview.api.get_settings();
   document.getElementById("sText").value = cfg.hotkeys.text || "";
   document.getElementById("sVoice").value = cfg.hotkeys.voice || "";
-  document.getElementById("sRoots").value = (cfg.roots || []).join("; ");
+  rootsList = [...(cfg.roots || [])];
+  rootsShowAll = false;
+  closeAddRoot();
   document.getElementById("sExcludes").value = (cfg.excludes || []).join(", ");
   shellEl.classList.add("expanded");
   bodyEl.classList.remove("visible");
   settingsEl.classList.add("visible");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
+  requestAnimationFrame(renderRoots);
 }
 
 async function enterFolder(path) {
@@ -344,6 +515,36 @@ window.addEventListener("keydown", e => {
   }
 });
 
+addRootIn.addEventListener("input", () => refreshSuggestions(addRootIn.value));
+addRootIn.addEventListener("keydown", async e => {
+  if (e.key === "ArrowDown" && suggestItems.length) {
+    e.preventDefault();
+    suggestSel = Math.min(suggestItems.length - 1, suggestSel + 1);
+    drawSuggestions();
+  } else if (e.key === "ArrowUp" && suggestItems.length) {
+    e.preventDefault();
+    suggestSel = Math.max(-1, suggestSel - 1);
+    drawSuggestions();
+  } else if (e.key === "Tab" && suggestItems.length) {
+    e.preventDefault();
+    const pick = suggestItems[suggestSel >= 0 ? suggestSel : 0];
+    addRootIn.value = pick + "\\";
+    await refreshSuggestions(addRootIn.value);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    commitAddRoot(suggestSel >= 0 ? suggestItems[suggestSel] : addRootIn.value);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeAddRoot();
+  }
+});
+document.getElementById("addRootOk").onclick = () => commitAddRoot(addRootIn.value);
+document.getElementById("addRootCancel").onclick = () => closeAddRoot();
+new ResizeObserver(() => {
+  if (settingsEl.classList.contains("visible") && !rootsShowAll) renderRoots();
+}).observe(rootsRowEl);
+
 document.getElementById("gearBtn").onclick = () => {
   if (settingsEl.classList.contains("visible")) closeSettingsView();
   else openSettingsView();
@@ -353,7 +554,7 @@ document.getElementById("sSave").onclick = async () => {
   await pywebview.api.save_settings({
     text: document.getElementById("sText").value,
     voice: document.getElementById("sVoice").value,
-    roots: document.getElementById("sRoots").value,
+    roots: rootsList,
     excludes: document.getElementById("sExcludes").value,
   });
   closeSettingsView();

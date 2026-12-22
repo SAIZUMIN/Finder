@@ -67,5 +67,11 @@ def test_nested_folder_immediate_children_and_settings_reload(tmp_path: Path, mo
 
         assert api.save_settings({"text": "ctrl+alt+t", "voice": "ctrl+alt+v", "roots": str(root), "excludes": ""})
         assert len(reloaded) == 1
+
+        suggestions = api.suggest_paths(str(root / "Sub"))
+        assert str(root / "SubA") in suggestions
+
+        assert api.save_settings({"text": "ctrl+alt+t", "voice": "ctrl+alt+v", "roots": [str(root), str(nested)], "excludes": ""})
+        assert popup.cfg["roots"] == [str(root), str(nested)]
     finally:
         conn.close()
