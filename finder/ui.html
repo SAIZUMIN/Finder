@@ -60,13 +60,38 @@
   .row-time { flex-shrink: 0; width: 132px; text-align: right; font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums; }
   .empty { padding: 16px; color: #94a3b8; font-size: 13px; text-align: center; }
   .preview {
-    width: 200px; flex-shrink: 0; background: #1a1d24; border: 1px solid #2b303b;
+    width: 210px; flex-shrink: 0; background: #1a1d24; border: 1px solid #2b303b;
     border-radius: 8px; display: none; flex-direction: column; align-items: center;
-    justify-content: center; padding: 6px; gap: 4px;
+    justify-content: center; padding: 8px; gap: 4px; overflow: hidden;
   }
   .preview.visible { display: flex; }
-  .preview img { max-width: 100%; max-height: 110px; border-radius: 6px; cursor: grab; }
+  .preview img { max-width: 100%; max-height: 118px; border-radius: 6px; cursor: grab; display: none; }
+  .preview img.visible { display: block; }
+  .preview-text {
+    width: 100%; flex: 1; overflow-y: auto; font-family: Consolas, monospace; font-size: 10.5px;
+    line-height: 1.35; color: #cbd5e1; white-space: pre-wrap; word-break: break-word;
+    scrollbar-width: none; display: none; cursor: grab;
+  }
+  .preview-text::-webkit-scrollbar { display: none; }
+  .preview-text.visible { display: block; }
   .preview-hint { font-size: 11px; color: #94a3b8; }
+  .quick-row { display: flex; flex-wrap: nowrap; gap: 5px; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+  .quick-row::-webkit-scrollbar { display: none; }
+  .q-chip {
+    display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+    border: 1px solid #2b313e; background: #161a22; color: #cbd5e1; border-radius: 999px;
+    padding: 6px 11px; font-size: 11px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .q-chip:hover { background: #232936; color: #ffffff; }
+  .q-chip.pin { border-color: #3b82f6; color: #93c5fd; }
+  .pin-btn.pinned { color: #facc15; }
+  .idx-status { font-size: 11px; color: #94a3b8; margin-right: auto; align-self: center; }
+  .toast {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #f8fafc; border: 1px solid #3b82f6; border-radius: 8px;
+    padding: 4px 12px; font-size: 11.5px; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 30;
+  }
+  .toast.visible { opacity: 1; }
   .settings { flex: 1; display: none; flex-direction: column; padding: 14px 18px 18px; gap: 10px; overflow-y: auto; scrollbar-width: none; }
   .settings.visible { display: flex; }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -137,6 +162,7 @@
       <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
     </svg>
     <input id="q" type="text" placeholder="Search files, folders, 'about ...', or 'photo of ...'" autocomplete="off" />
+    <button class="gear-btn pin-btn" id="pinBtn" title="Pin / Unpin search">★</button>
     <button class="gear-btn" id="gearBtn" title="Settings">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="3"></circle>
@@ -152,12 +178,14 @@
   </div>
 
   <div class="body" id="body">
+    <div class="quick-row" id="quickRow"></div>
     <div class="folders" id="folders"></div>
     <div class="split">
       <div class="list" id="list"></div>
       <div class="preview" id="preview">
         <img id="previewImg" draggable="false" />
-        <div class="preview-hint">Drag image to upload or chat</div>
+        <pre class="preview-text" id="previewText"></pre>
+        <div class="preview-hint" id="previewHint">Drag to upload or chat</div>
       </div>
     </div>
   </div>
@@ -179,22 +207,79 @@
     </div>
     <div class="field"><label>Excludes (separated by ,)</label><input id="sExcludes" /></div>
     <div class="actions">
-      <button class="btn btn-sec" id="sCancel">Cancel</button>
-      <button class="btn btn-pri" id="sSave">Save Settings</button>
+      <span class="idx-status" id="idxStatus"></span>
+      <button class="btn btn-sec" id="sReindex" type="button">Reindex Now</button>
+      <button class="btn btn-sec" id="sCancel" type="button">Cancel</button>
+      <button class="btn btn-pri" id="sSave" type="button">Save Settings</button>
     </div>
   </div>
+  <div class="toast" id="toast"></div>
   <div class="resize-grip" id="resizeGrip" title="Drag to resize"></div>
 </div>
 
 <script>
-let items = [], sel = 0, hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPath = null, resizeStart = null;
-let rootsList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1;
+let items = [], sel = 0, selectedPaths = new Set(), hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPaths = null, resizeStart = null;
+let rootsList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1, liveTimer = null, histIdx = -1, pinsCache = [], activePin = null;
 const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
-const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders");
+const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders"), quickRowEl = document.getElementById("quickRow");
 const listEl = document.getElementById("list"), previewEl = document.getElementById("preview");
-const previewImg = document.getElementById("previewImg"), settingsEl = document.getElementById("settings");
+const previewImg = document.getElementById("previewImg"), previewText = document.getElementById("previewText"), previewHint = document.getElementById("previewHint");
+const settingsEl = document.getElementById("settings"), pinBtn = document.getElementById("pinBtn"), toastEl = document.getElementById("toast");
 const rootsRowEl = document.getElementById("rootsRow"), addWrapEl = document.getElementById("addWrap");
 const addRootIn = document.getElementById("addRootIn"), suggestListEl = document.getElementById("suggestList");
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("visible");
+  setTimeout(() => toastEl.classList.remove("visible"), 1400);
+}
+
+function getQueryHistory() {
+  try { return JSON.parse(localStorage.getItem("finder_q_hist") || "[]"); } catch { return []; }
+}
+
+function pushQueryHistory(q) {
+  const s = (q || "").trim();
+  if (!s) return;
+  const h = [s, ...getQueryHistory().filter(x => x !== s)].slice(0, 20);
+  try { localStorage.setItem("finder_q_hist", JSON.stringify(h)); } catch {}
+}
+
+async function renderQuickRow() {
+  try { pinsCache = await pywebview.api.get_pins(); } catch { pinsCache = []; }
+  const cur = qEl.value.trim();
+  pinBtn.classList.toggle("pinned", Boolean(cur && pinsCache.includes(cur)));
+  quickRowEl.innerHTML = "";
+  const presets = [
+    ["Images", "picture"], ["PDFs", "pdf"], ["Docs", "document"], ["Today", "today"], ["Recent", "recent"]
+  ];
+  presets.forEach(([lbl, query]) => {
+    const b = document.createElement("button");
+    b.className = "q-chip";
+    b.textContent = lbl;
+    b.onclick = async () => { activePin = null; qEl.value = query; renderResults(await pywebview.api.search(query), { resetHistory: true }); };
+    quickRowEl.appendChild(b);
+  });
+  pinsCache.forEach(pq => {
+    const b = document.createElement("button");
+    b.className = "q-chip pin";
+    b.textContent = "★ " + pq;
+    b.title = "Click to open • Click again to unpin";
+    b.onclick = async () => {
+      if (activePin === pq && qEl.value.trim() === pq) {
+        activePin = null;
+        pinsCache = await pywebview.api.toggle_pin(pq);
+        renderQuickRow();
+        showToast("Unpinned search");
+        return;
+      }
+      activePin = pq;
+      qEl.value = pq;
+      renderResults(await pywebview.api.search(pq), { resetHistory: true });
+    };
+    quickRowEl.appendChild(b);
+  });
+}
 
 function collapseBar(text = "") {
   qEl.value = text;
@@ -342,6 +427,14 @@ function drawSuggestions() {
   });
 }
 
+function refreshIndexStatus() {
+  pywebview.api.get_index_status().then(st => {
+    const el = document.getElementById("idxStatus");
+    if (!el || !st) return;
+    el.textContent = st.is_indexing ? "Indexing..." : `Indexed ${st.total_files} files • ${st.indexed_text} docs • ${st.indexed_images} images`;
+  }).catch(() => {});
+}
+
 async function openSettingsView() {
   const cfg = await pywebview.api.get_settings();
   document.getElementById("sText").value = cfg.hotkeys.text || "";
@@ -355,6 +448,7 @@ async function openSettingsView() {
   settingsEl.classList.add("visible");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
+  refreshIndexStatus();
   requestAnimationFrame(renderRoots);
 }
 
@@ -373,12 +467,14 @@ async function renderResults(res, opts = {}) {
   currentRes = res;
   items = res.items || [];
   sel = 0;
+  selectedPaths = items.length ? new Set([items[0].path]) : new Set();
   hasResults = true;
   shellEl.classList.add("expanded");
   settingsEl.classList.remove("visible");
   bodyEl.classList.add("visible");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
+  renderQuickRow();
 
   if (items.length === 1 && items[0].ext === "stat") {
     foldersEl.classList.remove("visible");
@@ -430,7 +526,8 @@ function drawList() {
   }
   items.forEach((it, i) => {
     const row = document.createElement("div");
-    row.className = "row" + (i === sel ? " active" : "");
+    const isSel = selectedPaths.has(it.path) || i === sel;
+    row.className = "row" + (isSel ? " active" : "");
     const isApp = ["lnk", "exe", "url", "appref-ms"].includes(it.ext);
     const label = isApp ? it.name.replace(/\.(lnk|url|appref-ms)$/i, "") : it.name;
     const ico = it.icon ? `<img class="app-ico" src="${it.icon}" />` : (it.ext === "folder" ? "📁 " : (isApp ? "🚀 " : ""));
@@ -438,12 +535,31 @@ function drawList() {
     const tStr = it.modified && !it.snippet ? fmtDate(it.modified) : "";
     row.title = `${label}\n${it.path}${tStr ? "\n" + tStr : ""}`;
     row.innerHTML = `${it.icon ? ico : ""}<div class="row-text"><div class="row-name">${it.icon ? "" : ico}${label}</div><div class="row-sub"><div class="row-path">${sub}</div>${tStr ? `<div class="row-time">${tStr}</div>` : ""}</div></div>`;
-    row.onclick = () => { sel = i; drawList(); };
+    row.onclick = e => {
+      if (e.ctrlKey || e.metaKey) {
+        if (selectedPaths.has(it.path)) selectedPaths.delete(it.path);
+        else selectedPaths.add(it.path);
+        sel = i;
+      } else if (e.shiftKey) {
+        const a = Math.min(sel, i), b = Math.max(sel, i);
+        for (let k = a; k <= b; k++) selectedPaths.add(items[k].path);
+      } else {
+        sel = i;
+        selectedPaths = new Set([it.path]);
+      }
+      drawList();
+    };
     row.ondblclick = () => {
       if (it.ext === "folder") enterFolder(it.path);
       else pywebview.api.open_file(it.path);
     };
-    row.onmousedown = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+    row.onmousedown = e => {
+      if (e.button === 0) {
+        e.preventDefault();
+        dragStart = [e.screenX, e.screenY];
+        dragPaths = (selectedPaths.size > 1 && selectedPaths.has(it.path)) ? [...selectedPaths] : [it.path];
+      }
+    };
     listEl.appendChild(row);
   });
   updatePreview();
@@ -452,11 +568,23 @@ function drawList() {
 async function updatePreview() {
   const it = items[sel];
   if (!it) { previewEl.classList.remove("visible"); return; }
-  const dataUrl = await pywebview.api.preview_data(it.path);
-  if (dataUrl) {
-    previewImg.src = dataUrl;
-    const startPreviewDrag = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPath = it.path; } };
+  const prev = await pywebview.api.preview_item(it.path);
+  previewImg.classList.remove("visible");
+  previewText.classList.remove("visible");
+  if (prev && prev.kind === "image" && prev.data) {
+    previewImg.src = prev.data;
+    previewImg.classList.add("visible");
+    previewHint.textContent = selectedPaths.size > 1 ? `Drag ${selectedPaths.size} files` : "Drag to upload or chat";
+    const startPreviewDrag = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPaths = [it.path]; } };
     previewImg.onmousedown = startPreviewDrag;
+    previewEl.onmousedown = startPreviewDrag;
+    previewEl.classList.add("visible");
+  } else if (prev && prev.kind === "text" && prev.data) {
+    previewText.textContent = prev.data;
+    previewText.classList.add("visible");
+    previewHint.textContent = "Text preview • Drag to upload";
+    const startPreviewDrag = e => { if (e.button === 0) { e.preventDefault(); dragStart = [e.screenX, e.screenY]; dragPaths = [it.path]; } };
+    previewText.onmousedown = startPreviewDrag;
     previewEl.onmousedown = startPreviewDrag;
     previewEl.classList.add("visible");
   } else {
@@ -472,13 +600,13 @@ window.addEventListener("mousemove", e => {
     pywebview.api.resize_to(nw, nh);
     return;
   }
-  if (!dragStart || !dragPath) return;
+  if (!dragStart || !dragPaths) return;
   if (Math.abs(e.screenX - dragStart[0]) + Math.abs(e.screenY - dragStart[1]) > 8) {
-    const p = dragPath; dragStart = null; dragPath = null;
-    pywebview.api.start_drag(p);
+    const ps = dragPaths; dragStart = null; dragPaths = null;
+    pywebview.api.start_drag_multi(ps);
   }
 });
-window.addEventListener("mouseup", () => { dragStart = null; dragPath = null; resizeStart = null; });
+window.addEventListener("mouseup", () => { dragStart = null; dragPaths = null; resizeStart = null; });
 document.getElementById("resizeGrip").addEventListener("mousedown", e => {
   if (e.button !== 0) return;
   e.preventDefault();
@@ -486,27 +614,73 @@ document.getElementById("resizeGrip").addEventListener("mousedown", e => {
 });
 
 qEl.addEventListener("mousedown", e => e.stopPropagation());
+pinBtn.addEventListener("mousedown", e => e.stopPropagation());
+pinBtn.onclick = async () => {
+  const q = qEl.value.trim();
+  if (!q) return;
+  pinsCache = await pywebview.api.toggle_pin(q);
+  renderQuickRow();
+  showToast(pinsCache.includes(q) ? "Pinned search" : "Unpinned search");
+};
 document.getElementById("gearBtn").addEventListener("mousedown", e => e.stopPropagation());
 document.getElementById("closeBtn").addEventListener("mousedown", e => e.stopPropagation());
 document.getElementById("closeBtn").onclick = () => pywebview.api.hide();
+qEl.addEventListener("input", () => {
+  activePin = null;
+  histIdx = -1;
+  clearTimeout(liveTimer);
+  const val = qEl.value.trim();
+  const low = val.toLowerCase();
+  if (!val || low.startsWith("about ") || low.startsWith("photo of ") || low === "stat") return;
+  liveTimer = setTimeout(async () => {
+    renderResults(await pywebview.api.search(qEl.value), { resetHistory: true });
+  }, 180);
+});
 qEl.addEventListener("keydown", async e => {
   if (e.key === "Enter") {
     e.preventDefault();
+    clearTimeout(liveTimer);
+    pushQueryHistory(qEl.value);
     renderResults(await pywebview.api.search(qEl.value), { resetHistory: true });
   } else if (e.key === "ArrowDown" && items.length) {
-    e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); drawList();
-  } else if (e.key === "ArrowUp" && items.length) {
-    e.preventDefault(); sel = Math.max(0, sel - 1); drawList();
+    e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); selectedPaths = new Set([items[sel].path]); drawList();
+  } else if (e.key === "ArrowUp") {
+    if (!qEl.value.trim()) {
+      const h = getQueryHistory();
+      if (h.length) {
+        e.preventDefault();
+        histIdx = Math.min(h.length - 1, histIdx + 1);
+        qEl.value = h[histIdx];
+        renderResults(await pywebview.api.search(qEl.value), { resetHistory: true });
+        return;
+      }
+    }
+    if (items.length) {
+      e.preventDefault(); sel = Math.max(0, sel - 1); selectedPaths = new Set([items[sel].path]); drawList();
+    }
   }
 });
 
-window.addEventListener("keydown", e => {
+window.addEventListener("keydown", async e => {
   if (e.key === "Escape") pywebview.api.hide();
   else if (e.altKey && e.key === "ArrowLeft" && navStack.length) { e.preventDefault(); goBack(); }
   else if (e.ctrlKey && e.key === "Enter" && items[sel]) pywebview.api.reveal_file(items[sel].path);
-  else if (document.activeElement !== qEl && bodyEl.classList.contains("visible") && items.length) {
-    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); drawList(); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); drawList(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && items.length) {
+    const qSelected = document.activeElement === qEl && qEl.selectionStart !== qEl.selectionEnd;
+    if (!qSelected) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        await pywebview.api.copy_path(items[sel].path);
+        showToast("Copied path to clipboard");
+      } else {
+        const ps = selectedPaths.size ? [...selectedPaths] : [items[sel].path];
+        await pywebview.api.copy_files(ps);
+        showToast(`Copied ${ps.length} file${ps.length > 1 ? "s" : ""} to clipboard`);
+      }
+    }
+  } else if (document.activeElement !== qEl && bodyEl.classList.contains("visible") && items.length) {
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); selectedPaths = new Set([items[sel].path]); drawList(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); selectedPaths = new Set([items[sel].path]); drawList(); }
     else if (e.key === "Enter" && items[sel]) {
       e.preventDefault();
       if (items[sel].ext === "folder") enterFolder(items[sel].path);
@@ -548,6 +722,11 @@ new ResizeObserver(() => {
 document.getElementById("gearBtn").onclick = () => {
   if (settingsEl.classList.contains("visible")) closeSettingsView();
   else openSettingsView();
+};
+document.getElementById("sReindex").onclick = async () => {
+  document.getElementById("idxStatus").textContent = "Reindexing...";
+  await pywebview.api.reindex_now();
+  setTimeout(refreshIndexStatus, 1000);
 };
 document.getElementById("sCancel").onclick = () => closeSettingsView();
 document.getElementById("sSave").onclick = async () => {

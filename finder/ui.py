@@ -12,7 +12,7 @@ from typing import Any, Callable
 from PIL import Image
 import webview
 
-from finder import config, dnd, history, images, parser, scanner, search, voice
+from finder import config, dnd, extract, history, images, parser, scanner, search, voice
 
 
 class _JsApi:
@@ -45,6 +45,41 @@ class _JsApi:
         except OSError:
             return ""
 
+    def preview_item(self, path: str) -> dict[str, str]:
+        if not path or not os.path.isfile(path):
+            return {"kind": "none", "data": ""}
+        low = path.lower()
+        if low.endswith((".jpg", ".jpeg", ".png", ".webp", ".lnk", ".exe", ".url", ".appref-ms")):
+            img_data = self.preview_data(path)
+            return {"kind": "image", "data": img_data} if img_data else {"kind": "none", "data": ""}
+        if low.endswith(".pdf"):
+            try:
+                import pymupdf
+
+                with pymupdf.open(path) as doc:
+                    if len(doc) > 0:
+                        pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(1.1, 1.1))
+                        b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
+                        return {"kind": "image", "data": "data:image/png;base64," + b64}
+            except Exception:
+                pass
+            txt = extract.get_text(path)[:1200].strip()
+            return {"kind": "text", "data": txt} if txt else {"kind": "none", "data": ""}
+        if low.endswith(".docx"):
+            txt = extract.get_text(path)[:1200].strip()
+            return {"kind": "text", "data": txt} if txt else {"kind": "none", "data": ""}
+        text_exts = (
+            ".txt", ".md", ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css",
+            ".json", ".yaml", ".yml", ".csv", ".log", ".ini", ".toml", ".xml", ".ps1", ".bat",
+        )
+        if low.endswith(text_exts):
+            try:
+                txt = Path(path).read_text(encoding="utf-8", errors="ignore")[:1200].strip()
+                return {"kind": "text", "data": txt} if txt else {"kind": "none", "data": ""}
+            except OSError:
+                return {"kind": "none", "data": ""}
+        return {"kind": "none", "data": ""}
+
     def open_file(self, path: str) -> None:
         if path and os.path.exists(path):
             history.record_open(self._p.conn, path)
@@ -59,6 +94,9 @@ class _JsApi:
             self._p.hide()
 
     def start_drag(self, path: str) -> bool:
+        return self.start_drag_multi([path])
+
+    def start_drag_multi(self, paths: list[str]) -> bool:
         win = self._p.window
         native = getattr(win, "native", None) if win is not None else None
         if os.name == "nt" and native is not None and getattr(native, "InvokeRequired", False):
@@ -67,11 +105,45 @@ class _JsApi:
             result = [False]
 
             def _run() -> None:
-                result[0] = dnd.start_file_drag(path)
+                result[0] = dnd.start_files_drag(paths)
 
             native.Invoke(System.Action(_run))
             return result[0]
-        return dnd.start_file_drag(path)
+        return dnd.start_files_drag(paths)
+
+    def copy_files(self, paths: list[str]) -> bool:
+        return dnd.copy_files_to_clipboard(paths)
+
+    def copy_path(self, path: str) -> bool:
+        return dnd.copy_text_to_clipboard(path)
+
+    def get_pins(self) -> list[str]:
+        return list(self._p.cfg.get("pins", []))
+
+    def toggle_pin(self, query: str) -> list[str]:
+        q = query.strip()
+        pins = [p for p in self._p.cfg.get("pins", []) if isinstance(p, str)]
+        if q:
+            if q in pins:
+                pins = [p for p in pins if p != q]
+            else:
+                pins.append(q)
+            self._p.cfg["pins"] = pins
+            config.save(self._p.cfg)
+        return pins
+
+    def get_index_status(self) -> dict[str, Any]:
+        if self._p.on_status is not None:
+            return self._p.on_status()
+        total = self._p.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        return {"total_files": total, "indexed_text": 0, "indexed_images": 0, "is_indexing": False}
+
+    def reindex_now(self) -> dict[str, Any]:
+        if self._p.on_reindex is not None:
+            self._p.on_reindex()
+        else:
+            scanner.scan(self._p.conn, self._p.cfg.get("roots", []), self._p.cfg.get("excludes", []))
+        return self.get_index_status()
 
     def get_settings(self) -> dict[str, Any]:
         return self._p.cfg
@@ -158,11 +230,15 @@ class FinderPopup:
         on_search: Callable[[str], list[dict[str, Any]]] | None = None,
         cfg: dict[str, Any] | None = None,
         on_settings_saved: Callable[[dict[str, Any]], None] | None = None,
+        on_status: Callable[[], dict[str, Any]] | None = None,
+        on_reindex: Callable[[], None] | None = None,
     ) -> None:
         self.conn = conn
         self.cfg = cfg if cfg is not None else config.load()
         self.on_search = on_search or self._default_search
         self.on_settings_saved = on_settings_saved
+        self.on_status = on_status
+        self.on_reindex = on_reindex
         self.results: list[dict[str, Any]] = []
         self.window: webview.Window | None = None
         self._w = 700

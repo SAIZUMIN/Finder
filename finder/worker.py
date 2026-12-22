@@ -59,9 +59,25 @@ def index_images(conn: sqlite3.Connection, batch_size: int = 10) -> int:
         return 0
 
     paths = [row["path"] for row in pending]
-    vecs = images.embed_images_batch(paths)
+    try:
+        vecs = images.embed_images_batch(paths)
+        pairs = list(zip(pending, vecs))
+    except Exception:
+        pairs = []
+        for row in pending:
+            try:
+                vec = images.embed_image(row["path"])
+                pairs.append((row, vec))
+            except Exception:
+                conn.execute(
+                    """
+                    INSERT INTO image_vecs (path, modified, vec) VALUES (?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET modified = excluded.modified, vec = excluded.vec
+                    """,
+                    (row["path"], row["modified"], b""),
+                )
     count = 0
-    for row, vec in zip(pending, vecs):
+    for row, vec in pairs:
         arr = np.asarray(vec, dtype=np.float32)
         norm = np.linalg.norm(arr)
         if norm > 0:
@@ -85,8 +101,23 @@ class BackgroundWorker:
         self.db_path = db_path
         self.idle_seconds = idle_seconds
         self.last_active = time.monotonic()
+        self.is_indexing = False
+        self.last_indexed_at: float | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def get_status(self, conn: sqlite3.Connection) -> dict[str, object]:
+        """Return current file, text, and image index counts and worker state."""
+        total = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        text_cnt = conn.execute("SELECT COUNT(*) FROM file_text_meta").fetchone()[0]
+        img_cnt = conn.execute("SELECT COUNT(*) FROM image_vecs").fetchone()[0]
+        return {
+            "total_files": total,
+            "indexed_text": text_cnt,
+            "indexed_images": img_cnt,
+            "is_indexing": self.is_indexing,
+            "last_indexed_at": self.last_indexed_at,
+        }
 
     def touch(self) -> None:
         """Record activity so idle timer resets."""
@@ -114,8 +145,18 @@ class BackgroundWorker:
         conn = db.init_db(self.db_path)
         try:
             while not self._stop.is_set():
-                did_work = index_contents(conn, batch_size=20) > 0
-                if did_work:
+                self.is_indexing = True
+                did_text = False
+                did_img = False
+                try:
+                    did_text = index_contents(conn, batch_size=20) > 0
+                    did_img = index_images(conn, batch_size=5) > 0
+                except Exception:
+                    pass
+                finally:
+                    self.is_indexing = False
+                if did_text or did_img:
+                    self.last_indexed_at = time.time()
                     self.touch()
                 else:
                     self.check_idle()

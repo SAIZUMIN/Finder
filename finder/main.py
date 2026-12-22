@@ -102,6 +102,19 @@ def _run_ui(cfg: dict[str, Any]) -> None:
             )
 
     popup.on_settings_saved = reload_runtime
+    popup.on_status = lambda: bg.get_status(conn)
+
+    def trigger_reindex() -> None:
+        def _job() -> None:
+            c = db.init_db(cfg["db_path"])
+            try:
+                scanner.scan(c, cfg["roots"], cfg["excludes"])
+            finally:
+                c.close()
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    popup.on_reindex = trigger_reindex
 
     tray: pystray.Icon | None = None
 

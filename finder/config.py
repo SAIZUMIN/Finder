@@ -36,6 +36,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "text": "ctrl+alt+t",
         "voice": "ctrl+alt+v",
     },
+    "pins": [],
 }
 
 
@@ -46,13 +47,14 @@ def load(path: Path | None = None) -> dict[str, Any]:
         "roots": list(DEFAULT_CONFIG["roots"]),
         "excludes": list(DEFAULT_CONFIG["excludes"]),
         "hotkeys": dict(DEFAULT_CONFIG["hotkeys"]),
+        "pins": list(DEFAULT_CONFIG["pins"]),
     }
     target = path or CONFIG_PATH
     for candidate in (target, LOCAL_CONFIG_PATH if path is None else None):
         if candidate and candidate.exists():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                for key in ("db_path", "roots", "excludes"):
+                for key in ("db_path", "roots", "excludes", "pins"):
                     if key in data:
                         cfg[key] = data[key]
                 if isinstance(data.get("hotkeys"), dict):

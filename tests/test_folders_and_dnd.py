@@ -75,3 +75,48 @@ def test_nested_folder_immediate_children_and_settings_reload(tmp_path: Path, mo
         assert popup.cfg["roots"] == [str(root), str(nested)]
     finally:
         conn.close()
+
+
+def test_multi_dnd_hdrop_and_clipboard(tmp_path: Path) -> None:
+    f1 = tmp_path / "one.txt"
+    f2 = tmp_path / "two.txt"
+    f1.write_text("1", encoding="utf-8")
+    f2.write_text("2", encoding="utf-8")
+
+    h_mem = dnd._build_hdrop_hglobal([str(f1), str(f2)])
+    assert h_mem is not None
+    ctypes.windll.kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    ctypes.windll.kernel32.GlobalFree(h_mem)
+
+    built = dnd._hdrop_data_object([str(f1), str(f2)])
+    assert built is not None
+    assert dnd.start_files_drag([str(tmp_path / "missing.txt")]) is False
+    assert dnd.copy_files_to_clipboard([]) is False
+    assert dnd.copy_text_to_clipboard("") is False
+    assert isinstance(dnd.copy_files_to_clipboard([str(f1), str(f2)]), bool)
+    assert isinstance(dnd.copy_text_to_clipboard(str(f1)), bool)
+
+
+def test_preview_item_pins_and_index_status(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("finder.config.save", lambda cfg: None)
+    docs = tmp_path / "Docs"
+    docs.mkdir()
+    note = docs / "hello.txt"
+    note.write_text("Hello preview world", encoding="utf-8")
+    pic = docs / "pic.png"
+    Image.new("RGB", (32, 32), "#ff0000").save(pic)
+
+    conn = db.init_db(tmp_path / "ui_extra.db")
+    cfg = {"db_path": str(tmp_path / "ui_extra.db"), "roots": [str(docs)], "excludes": [], "hotkeys": {"text": "ctrl+alt+t", "voice": "ctrl+alt+v"}, "pins": []}
+    popup = ui.FinderPopup(conn, cfg=cfg)
+    api = ui._JsApi(popup)
+    try:
+        st = api.reindex_now()
+        assert st["total_files"] == 2
+        assert api.preview_item(str(note)) == {"kind": "text", "data": "Hello preview world"}
+        img_prev = api.preview_item(str(pic))
+        assert img_prev["kind"] == "image" and img_prev["data"].startswith("data:image/png;base64,")
+        assert api.toggle_pin("picture") == ["picture"]
+        assert api.toggle_pin("picture") == []
+    finally:
+        conn.close()

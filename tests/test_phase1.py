@@ -38,3 +38,29 @@ def test_phase1_scan_and_search(tmp_path: Path) -> None:
         assert search.by_name(conn, "system", since=future) == []
     finally:
         conn.close()
+
+
+def test_fuzzy_typo_and_frequency_ranking(tmp_path: Path) -> None:
+    from finder import history
+
+    docs = tmp_path / "Docs"
+    docs.mkdir()
+    f1 = docs / "document_alpha.pdf"
+    f2 = docs / "document_beta.pdf"
+    f1.write_bytes(b"a")
+    f2.write_bytes(b"b")
+
+    conn = db.init_db(tmp_path / "rank.db")
+    try:
+        scanner.scan(conn, [str(docs)], [])
+        # Typo 'documnt' should still match document files
+        fuzzy = search.by_name(conn, "documnt")
+        assert {h["name"] for h in fuzzy} == {"document_alpha.pdf", "document_beta.pdf"}
+
+        # Opening f1 multiple times should rank f1 above f2
+        history.record_open(conn, str(f1))
+        history.record_open(conn, str(f1))
+        ranked = search.by_name(conn, "document")
+        assert ranked[0]["name"] == "document_alpha.pdf"
+    finally:
+        conn.close()
