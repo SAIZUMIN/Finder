@@ -343,12 +343,12 @@ class FinderPopup:
             pass
 
     def enter_bubble(self) -> None:
-        """Shrink the popup into a 48x48 rounded floating icon."""
+        """Shrink the popup into a 48x48 square floating icon."""
         if not self._in_bubble:
             self._pre_bubble = (self._w, self._h)
         self._in_bubble = True
+        self._apply_round_region(False)
         self._resize(48, 48)
-        self._apply_round_region(True, 48, 48)
 
     def exit_bubble(self) -> None:
         """Restore the popup from floating icon mode to its previous size."""

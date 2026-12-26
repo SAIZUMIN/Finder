@@ -1,46 +1,91 @@
 # Finder
 
-Local, offline Spotlight-style file search assistant for Windows 11 (CPU-only, low RAM).
+Local, **100% offline** Spotlight-style file search assistant for Windows 11 (CPU-only, low RAM).
+
+## Features
+
+- **Instant Search (`Ctrl+Alt+T`):** Debounced search-as-you-type with typo/fuzzy tolerance and smart ranking by how often you open each file.
+- **Natural-Language Queries:**
+  - By kind & date: `picture`, `pdf`, `document`, `spreadsheet`, `video`, `audio`, `today`, `yesterday`, `last week`, `last month`
+  - By folder: `in downloads`, `folder documents`
+  - By file contents (`.pdf`, `.docx`, `.txt`): `about <phrase>` (SQLite FTS5 + BM25)
+  - By image content (`.jpg`, `.png`, `.webp`, `.heic`): `photo of <description>` (local CLIP embeddings)
+  - History & usage stats: `recent`, `stat`
+- **Voice Search (`Ctrl+Alt+V`):** Offline speech-to-text via `sounddevice` + `faster-whisper`.
+- **Quick Tools in the Bar:**
+  - **Calculator:** `= 245 * 18`, `2 + 3 x 4 - 1`, `= sqrt(144) + 5` (click or `Enter` to copy)
+  - **Unit Converter:** `5 km to miles`, `100 c to f`, `2 gb to mb`
+  - **Clipboard History:** `/clip` or `/clip <filter>`
+- **Rich Preview Pane:** Shows thumbnails for images, page 1 of `.pdf` files, and text snippets for `.docx` and code/text files.
+- **Multi-File Drag-and-Drop & Clipboard:**
+  - `Ctrl+Click` / `Shift+Click` to select multiple files and drag them directly into chats, browsers, or Explorer.
+  - `Ctrl+C` copies selected file(s) to the Windows clipboard; `Ctrl+Shift+C` copies the path.
+- **Right-Click Context Menu:** `Open`, `Open with...`, `Reveal in Explorer`, `Copy file`, `Copy path`, `Rename`, and `Move to Recycle Bin`.
+- **Nested Folder Browsing:** Click folder pills or double-click a folder to browse inside, with a `← Back` button (`Alt+Left`).
+- **Quick Filters & Pinned Searches:** One-click `Images`, `PDFs`, `Docs`, `Today`, `Recent` pills, `★` to pin searches persistently in `config.json` (click a pin twice to unpin), and `ArrowUp` on an empty bar for query history.
+- **Floating Icon (FAB) Mode:** Click `−` (or double-click the magnifying-glass icon in the search bar) to shrink Finder into a draggable `48×48` floating icon; click it to expand back.
+- **Live Watcher & Background Indexer:** Automatically watches configured folders, extracts text & image embeddings in the background, and lets you manage folders/excludes (with path auto-suggest), pause indexing, or reindex from **Settings (`⚙`)** or the system tray.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    HK["Global Hotkeys (pynput)"] --> UI["Popup UI (Tkinter)"]
+    HK["Global Hotkeys (pynput)"] --> UI["Popup UI (pywebview + HTML/JS)"]
     Voice["Voice (sounddevice + faster-whisper)"] --> Parser["Query Parser (dateparser)"]
     UI --> Parser
-    Parser -->|"name / kind / date / folder"| Search["SQLite Search (LIKE)"]
-    Parser -->|"about <phrase>"| FTS["SQLite FTS5 (bm25)"]
+    Parser -->|"name / kind / date / folder"| Search["SQLite Search (Fuzzy + Open Frequency)"]
+    Parser -->|"about <phrase>"| FTS["SQLite FTS5 (BM25)"]
     Parser -->|"photo of <desc>"| CLIP["CLIP Vector Search (fastembed + numpy)"]
+    UI --> Tools["Calc / Unit Converter / Clipboard History"]
     Watcher["Live Watcher (watchdog)"] --> DB["finder.db"]
-    Worker["Background Worker (idle RAM unload)"] --> DB
+    Worker["Background Worker (Text + Image Indexing)"] --> DB
 ```
 
 ## Quick Start
 
 ```powershell
+# 1. Index your configured folders
 .\venv\Scripts\python.exe -m finder.main scan
+
+# 2. Optional CLI search
 .\venv\Scripts\python.exe -m finder.main search system.pdf
-.\venv\Scripts\python.exe -m finder.main ui
+
+# 3. Launch Finder UI (background window, tray icon, and global hotkeys)
+.\venv\Scripts\pythonw.exe -m finder.main ui
 ```
 
-- **Text search hotkey**: `Ctrl+Alt+T`
-- **Voice search hotkey**: `Ctrl+Alt+V`
-- **Open file**: `Enter` or double-click
-- **Reveal in Explorer**: `Ctrl+Enter`
+> Running `.\venv\Scripts\pythonw.exe -m finder.main` without arguments also launches `ui`. Unhandled background errors are logged to `finder.log`.
 
-## Packaging (PyInstaller) & Startup
+## Keyboard & Mouse Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Open / focus Finder | `Ctrl+Alt+T` |
+| Voice search | `Ctrl+Alt+V` |
+| Open file / enter folder | `Enter` or double-click |
+| Reveal in Explorer | `Ctrl+Enter` |
+| Copy file(s) / copy path | `Ctrl+C` / `Ctrl+Shift+C` |
+| Folder Back | `Alt+Left` |
+| Float as icon (FAB) | Click `−` or double-click search icon |
+| Hide to system tray | `Esc` or `×` |
+
+## Testing
 
 ```powershell
-.\venv\Scripts\pip.exe install pyinstaller
-.\venv\Scripts\pyinstaller.exe --noconsole --onefile --name Finder finder\main.py
+.\venv\Scripts\pytest.exe -q
 ```
 
-Copy a shortcut of `dist\Finder.exe` into `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` to launch on login.
+## Startup on Windows Login
+
+Create a shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Finder.lnk` pointing to:
+- **Target:** `C:\Users\<you>\Finder\venv\Scripts\pythonw.exe`
+- **Arguments:** `-m finder.main ui`
+- **Start in:** `C:\Users\<you>\Finder`
+- **Icon:** `finder\icon.ico`
 
 ## Offline Verification (Windows Firewall)
 
-Run in an elevated PowerShell prompt to block all outbound traffic for `Finder.exe`:
+Run in an elevated PowerShell prompt if you package `Finder.exe` with PyInstaller and want to enforce zero outbound traffic:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Finder Offline Proof" -Direction Outbound -Program "$PWD\dist\Finder.exe" -Action Block

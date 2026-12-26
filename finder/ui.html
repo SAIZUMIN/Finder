@@ -116,7 +116,7 @@
   }
   .bubble {
     width: 48px; height: 48px; display: none; align-items: center; justify-content: center;
-    background: #ffffff; border-radius: 14px; cursor: pointer; overflow: hidden;
+    background: #ffffff; border-radius: 0; cursor: pointer; overflow: hidden;
   }
   .shell.bubble-mode { background: transparent; }
   .shell.bubble-mode > :not(.bubble):not(.ctx-menu) { display: none !important; }
@@ -187,7 +187,7 @@
 <body>
 <div class="shell" id="shell">
   <div class="bar pywebview-drag-region" id="bar">
-    <svg class="search-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <svg class="search-ico" id="searchIco" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" title="Double-click to float as icon">
       <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
     </svg>
     <input id="q" type="text" placeholder="Search files, folders, 'about ...', or 'photo of ...'" autocomplete="off" />
@@ -734,6 +734,7 @@ async function exitBubbleMode() {
   setTimeout(() => qEl.focus(), 30);
 }
 
+document.getElementById("searchIco").addEventListener("dblclick", e => { e.stopPropagation(); enterBubbleMode(); });
 document.getElementById("bubbleMinBtn").addEventListener("mousedown", e => e.stopPropagation());
 document.getElementById("bubbleMinBtn").onclick = () => enterBubbleMode();
 bubbleBtnEl.addEventListener("mousedown", e => {
