@@ -92,6 +92,28 @@
     padding: 4px 12px; font-size: 11.5px; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 30;
   }
   .toast.visible { opacity: 1; }
+  .ctx-menu {
+    position: fixed; background: #14171f; border: 1px solid #2e3440; border-radius: 10px;
+    padding: 4px; min-width: 170px; display: none; flex-direction: column; z-index: 50;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.55);
+  }
+  .ctx-menu.visible { display: flex; }
+  .ctx-item {
+    border: none; background: transparent; color: #e2e8f0; text-align: left; font-size: 12px;
+    padding: 6px 10px; border-radius: 7px; cursor: pointer;
+  }
+  .ctx-item:hover { background: #243b55; }
+  .ctx-item.danger:hover { background: #7f1d1d; color: #fecaca; }
+  .rename-bar {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    background: #14171f; border: 1px solid #3b82f6; border-radius: 10px; padding: 10px;
+    display: none; gap: 6px; align-items: center; z-index: 60; width: 360px;
+  }
+  .rename-bar.visible { display: flex; }
+  .rename-bar input {
+    flex: 1; background: #1c2028; border: 1px solid #2e3440; border-radius: 8px;
+    color: #f8fafc; padding: 6px 8px; font-size: 12.5px; outline: none;
+  }
   .settings { flex: 1; display: none; flex-direction: column; padding: 14px 18px 18px; gap: 10px; overflow-y: auto; scrollbar-width: none; }
   .settings.visible { display: flex; }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -205,13 +227,30 @@
         <div class="suggest-list" id="suggestList"></div>
       </div>
     </div>
-    <div class="field"><label>Excludes (separated by ,)</label><input id="sExcludes" /></div>
+    <div class="field">
+      <label>Excludes</label>
+      <div class="roots-row show-all" id="exclRow"></div>
+      <div class="add-wrap" id="addExclWrap">
+        <div class="add-row">
+          <input id="addExclIn" placeholder="Folder or pattern to exclude (e.g. node_modules)..." autocomplete="off" />
+          <button class="root-btn root-add-btn" id="addExclOk" type="button">Add</button>
+          <button class="root-btn" id="addExclCancel" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
     <div class="actions">
       <span class="idx-status" id="idxStatus"></span>
+      <button class="btn btn-sec" id="sPause" type="button">Pause</button>
       <button class="btn btn-sec" id="sReindex" type="button">Reindex Now</button>
       <button class="btn btn-sec" id="sCancel" type="button">Cancel</button>
       <button class="btn btn-pri" id="sSave" type="button">Save Settings</button>
     </div>
+  </div>
+  <div class="ctx-menu" id="ctxMenu"></div>
+  <div class="rename-bar" id="renameBar">
+    <input id="renameIn" autocomplete="off" />
+    <button class="root-btn root-add-btn" id="renameOk" type="button">Rename</button>
+    <button class="root-btn" id="renameCancel" type="button">Cancel</button>
   </div>
   <div class="toast" id="toast"></div>
   <div class="resize-grip" id="resizeGrip" title="Drag to resize"></div>
@@ -219,7 +258,7 @@
 
 <script>
 let items = [], sel = 0, selectedPaths = new Set(), hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPaths = null, resizeStart = null;
-let rootsList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1, liveTimer = null, histIdx = -1, pinsCache = [], activePin = null;
+let rootsList = [], exclList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1, liveTimer = null, histIdx = -1, pinsCache = [], activePin = null, renameTarget = null;
 const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
 const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders"), quickRowEl = document.getElementById("quickRow");
 const listEl = document.getElementById("list"), previewEl = document.getElementById("preview");
@@ -227,6 +266,8 @@ const previewImg = document.getElementById("previewImg"), previewText = document
 const settingsEl = document.getElementById("settings"), pinBtn = document.getElementById("pinBtn"), toastEl = document.getElementById("toast");
 const rootsRowEl = document.getElementById("rootsRow"), addWrapEl = document.getElementById("addWrap");
 const addRootIn = document.getElementById("addRootIn"), suggestListEl = document.getElementById("suggestList");
+const exclRowEl = document.getElementById("exclRow"), addExclWrapEl = document.getElementById("addExclWrap"), addExclIn = document.getElementById("addExclIn");
+const ctxMenuEl = document.getElementById("ctxMenu"), renameBarEl = document.getElementById("renameBar"), renameInEl = document.getElementById("renameIn");
 
 function showToast(msg) {
   toastEl.textContent = msg;
@@ -430,9 +471,33 @@ function drawSuggestions() {
 function refreshIndexStatus() {
   pywebview.api.get_index_status().then(st => {
     const el = document.getElementById("idxStatus");
+    const pBtn = document.getElementById("sPause");
+    if (pBtn && st) pBtn.textContent = st.paused ? "Resume" : "Pause";
     if (!el || !st) return;
-    el.textContent = st.is_indexing ? "Indexing..." : `Indexed ${st.total_files} files • ${st.indexed_text} docs • ${st.indexed_images} images`;
+    el.textContent = st.paused ? "Paused" : (st.is_indexing ? "Indexing..." : `Indexed ${st.total_files} files • ${st.indexed_text} docs • ${st.indexed_images} images`);
   }).catch(() => {});
+}
+
+function renderExcludes() {
+  exclRowEl.innerHTML = "";
+  exclList.forEach((ex, i) => {
+    const chip = document.createElement("div");
+    chip.className = "root-chip";
+    chip.innerHTML = `<span class="root-txt">${ex}</span>`;
+    const del = document.createElement("button");
+    del.className = "root-del";
+    del.type = "button";
+    del.textContent = "×";
+    del.onclick = () => { exclList.splice(i, 1); renderExcludes(); };
+    chip.appendChild(del);
+    exclRowEl.appendChild(chip);
+  });
+  const addBtn = document.createElement("button");
+  addBtn.className = "root-btn root-add-btn";
+  addBtn.type = "button";
+  addBtn.textContent = "+ Add";
+  addBtn.onclick = () => { addExclWrapEl.classList.add("visible"); addExclIn.value = ""; addExclIn.focus(); };
+  exclRowEl.appendChild(addBtn);
 }
 
 async function openSettingsView() {
@@ -440,9 +505,11 @@ async function openSettingsView() {
   document.getElementById("sText").value = cfg.hotkeys.text || "";
   document.getElementById("sVoice").value = cfg.hotkeys.voice || "";
   rootsList = [...(cfg.roots || [])];
+  exclList = [...(cfg.excludes || [])];
   rootsShowAll = false;
   closeAddRoot();
-  document.getElementById("sExcludes").value = (cfg.excludes || []).join(", ");
+  addExclWrapEl.classList.remove("visible");
+  renderExcludes();
   shellEl.classList.add("expanded");
   bodyEl.classList.remove("visible");
   settingsEl.classList.add("visible");
@@ -549,12 +616,23 @@ function drawList() {
       }
       drawList();
     };
-    row.ondblclick = () => {
-      if (it.ext === "folder") enterFolder(it.path);
+    row.ondblclick = async () => {
+      if (it.ext === "calc" || it.ext === "clip") {
+        await pywebview.api.copy_path(it.path);
+        showToast("Copied to clipboard");
+      } else if (it.ext === "folder") enterFolder(it.path);
       else pywebview.api.open_file(it.path);
     };
+    row.oncontextmenu = e => {
+      if (it.ext === "calc" || it.ext === "clip" || it.ext === "info" || !it.path) return;
+      e.preventDefault();
+      sel = i;
+      selectedPaths = new Set([it.path]);
+      drawList();
+      showCtxMenu(e.clientX, e.clientY, it);
+    };
     row.onmousedown = e => {
-      if (e.button === 0) {
+      if (e.button === 0 && it.path && it.ext !== "calc" && it.ext !== "clip") {
         e.preventDefault();
         dragStart = [e.screenX, e.screenY];
         dragPaths = (selectedPaths.size > 1 && selectedPaths.has(it.path)) ? [...selectedPaths] : [it.path];
@@ -661,15 +739,70 @@ qEl.addEventListener("keydown", async e => {
   }
 });
 
+function hideCtxMenu() { ctxMenuEl.classList.remove("visible"); }
+function showCtxMenu(x, y, it) {
+  ctxMenuEl.innerHTML = "";
+  const acts = [
+    ["Open", () => it.ext === "folder" ? enterFolder(it.path) : pywebview.api.open_file(it.path)],
+    ...(it.ext !== "folder" ? [["Open with...", () => pywebview.api.open_with(it.path)]] : []),
+    ["Reveal in Explorer", () => pywebview.api.reveal_file(it.path)],
+    ["Copy file", async () => { await pywebview.api.copy_files([it.path]); showToast("Copied file to clipboard"); }],
+    ["Copy path", async () => { await pywebview.api.copy_path(it.path); showToast("Copied path to clipboard"); }],
+    ["Rename", () => { renameTarget = it; renameInEl.value = it.name; renameBarEl.classList.add("visible"); renameInEl.focus(); renameInEl.select(); }],
+    ["Move to Recycle Bin", async () => {
+      if (await pywebview.api.delete_file(it.path)) {
+        items = items.filter(x => x.path !== it.path);
+        selectedPaths.delete(it.path);
+        sel = Math.min(sel, Math.max(0, items.length - 1));
+        drawList();
+        showToast("Moved to Recycle Bin");
+      }
+    }, true],
+  ];
+  acts.forEach(([lbl, fn, danger]) => {
+    const b = document.createElement("button");
+    b.className = "ctx-item" + (danger ? " danger" : "");
+    b.textContent = lbl;
+    b.onclick = () => { hideCtxMenu(); fn(); };
+    ctxMenuEl.appendChild(b);
+  });
+  ctxMenuEl.classList.add("visible");
+  const maxX = window.innerWidth - ctxMenuEl.offsetWidth - 6;
+  const maxY = window.innerHeight - ctxMenuEl.offsetHeight - 6;
+  ctxMenuEl.style.left = Math.max(4, Math.min(x, maxX)) + "px";
+  ctxMenuEl.style.top = Math.max(4, Math.min(y, maxY)) + "px";
+}
+window.addEventListener("click", e => { if (!ctxMenuEl.contains(e.target)) hideCtxMenu(); });
+document.getElementById("renameCancel").onclick = () => { renameBarEl.classList.remove("visible"); renameTarget = null; };
+document.getElementById("renameOk").onclick = async () => {
+  if (!renameTarget) return;
+  const newPath = await pywebview.api.rename_file(renameTarget.path, renameInEl.value);
+  renameBarEl.classList.remove("visible");
+  if (newPath) {
+    renameTarget.path = newPath;
+    renameTarget.name = renameInEl.value.trim();
+    drawList();
+    showToast("Renamed");
+  }
+  renameTarget = null;
+};
+renameInEl.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); document.getElementById("renameOk").click(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); document.getElementById("renameCancel").click(); }
+});
+
 window.addEventListener("keydown", async e => {
-  if (e.key === "Escape") pywebview.api.hide();
+  if (e.key === "Escape") { hideCtxMenu(); pywebview.api.hide(); }
   else if (e.altKey && e.key === "ArrowLeft" && navStack.length) { e.preventDefault(); goBack(); }
   else if (e.ctrlKey && e.key === "Enter" && items[sel]) pywebview.api.reveal_file(items[sel].path);
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && items.length) {
     const qSelected = document.activeElement === qEl && qEl.selectionStart !== qEl.selectionEnd;
     if (!qSelected) {
       e.preventDefault();
-      if (e.shiftKey) {
+      if (items[sel].ext === "calc" || items[sel].ext === "clip") {
+        await pywebview.api.copy_path(items[sel].path);
+        showToast("Copied to clipboard");
+      } else if (e.shiftKey) {
         await pywebview.api.copy_path(items[sel].path);
         showToast("Copied path to clipboard");
       } else {
@@ -683,7 +816,10 @@ window.addEventListener("keydown", async e => {
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); selectedPaths = new Set([items[sel].path]); drawList(); }
     else if (e.key === "Enter" && items[sel]) {
       e.preventDefault();
-      if (items[sel].ext === "folder") enterFolder(items[sel].path);
+      if (items[sel].ext === "calc" || items[sel].ext === "clip") {
+        await pywebview.api.copy_path(items[sel].path);
+        showToast("Copied to clipboard");
+      } else if (items[sel].ext === "folder") enterFolder(items[sel].path);
       else pywebview.api.open_file(items[sel].path);
     }
   }
@@ -723,6 +859,23 @@ document.getElementById("gearBtn").onclick = () => {
   if (settingsEl.classList.contains("visible")) closeSettingsView();
   else openSettingsView();
 };
+function commitAddExcl() {
+  const v = addExclIn.value.trim();
+  if (v && !exclList.some(x => x.toLowerCase() === v.toLowerCase())) exclList.push(v);
+  addExclWrapEl.classList.remove("visible");
+  renderExcludes();
+}
+document.getElementById("addExclOk").onclick = commitAddExcl;
+document.getElementById("addExclCancel").onclick = () => addExclWrapEl.classList.remove("visible");
+addExclIn.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); commitAddExcl(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); addExclWrapEl.classList.remove("visible"); }
+});
+
+document.getElementById("sPause").onclick = async () => {
+  await pywebview.api.toggle_pause_indexing();
+  refreshIndexStatus();
+};
 document.getElementById("sReindex").onclick = async () => {
   document.getElementById("idxStatus").textContent = "Reindexing...";
   await pywebview.api.reindex_now();
@@ -734,7 +887,7 @@ document.getElementById("sSave").onclick = async () => {
     text: document.getElementById("sText").value,
     voice: document.getElementById("sVoice").value,
     roots: rootsList,
-    excludes: document.getElementById("sExcludes").value,
+    excludes: exclList,
   });
   closeSettingsView();
 };

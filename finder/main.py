@@ -1,5 +1,7 @@
 import argparse
 import ctypes
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import subprocess
 import sys
@@ -7,19 +9,28 @@ import threading
 import time
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image
 import pystray
 
-from finder import config, db, hotkeys, scanner, search, ui, watcher, worker
+from finder import config, db, hotkeys, icons, scanner, search, tools, ui, watcher, worker
+
+
+def _setup_logging() -> None:
+    """Configure rotating file logging in finder.log for background error diagnostics."""
+    root = logging.getLogger("finder")
+    if root.handlers:
+        return
+    root.setLevel(logging.INFO)
+    handler = RotatingFileHandler("finder.log", maxBytes=512 * 1024, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    root.addHandler(handler)
+    sys.excepthook = lambda t, v, tb: root.exception("Unhandled exception", exc_info=(t, v, tb))
+    threading.excepthook = lambda args: root.exception("Thread exception", exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
 
 def _tray_image() -> Image.Image:
-    """Create a minimal 64x64 tray icon image in memory."""
-    img = Image.new("RGB", (64, 64), "#094771")
-    draw = ImageDraw.Draw(img)
-    draw.ellipse((14, 14, 42, 42), outline="#ffffff", width=5)
-    draw.line((38, 38, 52, 52), fill="#ffffff", width=6)
-    return img
+    """Create the 64x64 Finder magnifying-glass tray icon."""
+    return icons.render_icon(64)
 
 
 def _start_tray(
@@ -27,8 +38,9 @@ def _start_tray(
     popup: ui.FinderPopup,
     on_quit: Any,
     on_restart: Any = None,
+    bg: worker.BackgroundWorker | None = None,
 ) -> pystray.Icon:
-    """Start the system tray icon with Settings, Reindex now, Restart, and Quit."""
+    """Start the system tray icon with Settings, Reindex now, Pause, Restart, and Quit."""
 
     def reindex() -> None:
         def _job() -> None:
@@ -43,10 +55,19 @@ def _start_tray(
     def open_settings() -> None:
         popup.dispatch(popup.open_settings_view)
 
+    def toggle_pause() -> None:
+        if bg is not None:
+            bg.set_paused(not bg.paused)
+
     menu = pystray.Menu(
         pystray.MenuItem("Open Search", lambda: popup.dispatch(popup.show), default=True),
         pystray.MenuItem("Settings", lambda: open_settings()),
         pystray.MenuItem("Reindex now", lambda: reindex()),
+        pystray.MenuItem(
+            "Pause Indexing",
+            lambda: toggle_pause(),
+            checked=lambda _item: bool(bg and bg.paused),
+        ),
         pystray.MenuItem("Restart Finder", lambda: on_restart() if on_restart else None),
         pystray.MenuItem("Quit", lambda: on_quit()),
     )
@@ -56,26 +77,53 @@ def _start_tray(
 
 
 def _acquire_single_instance() -> Any:
-    """Ensure only one Finder UI instance runs at a time on Windows."""
+    """Ensure only one Finder UI instance runs at a time on Windows; wake existing if found."""
     if os.name != "nt":
         return True
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = ctypes.c_void_p
     handle = k32.CreateMutexW(None, False, "Local\\FinderSingleInstanceMutex")
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        k32.OpenEventW.restype = ctypes.c_void_p
+        ev = k32.OpenEventW(0x0002, False, "Local\\FinderShowEvent")
+        if ev:
+            k32.SetEvent(ev)
+            k32.CloseHandle(ev)
         return None
     return handle
 
 
+def _watch_wake_event(popup: ui.FinderPopup, stop_ev: threading.Event) -> None:
+    """Listen for secondary-launch wake events on Windows and show the existing popup."""
+    if os.name != "nt":
+        return
+    k32 = ctypes.WinDLL("kernel32")
+    k32.CreateEventW.restype = ctypes.c_void_p
+    ev = k32.CreateEventW(None, False, False, "Local\\FinderShowEvent")
+    if not ev:
+        return
+    try:
+        while not stop_ev.is_set():
+            if k32.WaitForSingleObject(ev, 500) == 0:
+                popup.dispatch(popup.show)
+    finally:
+        k32.CloseHandle(ev)
+
+
 def _run_ui(cfg: dict[str, Any]) -> None:
     """Launch popup UI, global hotkeys, filesystem watcher, and tray icon."""
+    _setup_logging()
     mutex = _acquire_single_instance()
     if not mutex:
         print("Finder is already running.")
         return
     conn = db.init_db(cfg["db_path"])
     watch_conn = db.init_db(cfg["db_path"])
-    popup = ui.FinderPopup(conn, cfg=cfg)
+    clip = tools.ClipboardHistory()
+    clip.start()
+    popup = ui.FinderPopup(conn, cfg=cfg, clipboard_history=clip)
+    stop_wake = threading.Event()
+    threading.Thread(target=_watch_wake_event, args=(popup, stop_wake), daemon=True).start()
     observer, _ = watcher.start_watcher(watch_conn, cfg["roots"], cfg["excludes"])
     bg = worker.BackgroundWorker(cfg["db_path"], idle_seconds=300.0)
     bg.start()
@@ -115,6 +163,7 @@ def _run_ui(cfg: dict[str, Any]) -> None:
         threading.Thread(target=_job, daemon=True).start()
 
     popup.on_reindex = trigger_reindex
+    popup.on_toggle_pause = lambda: (bg.set_paused(not bg.paused), bg.get_status(conn))[1]
 
     tray: pystray.Icon | None = None
 
@@ -131,10 +180,12 @@ def _run_ui(cfg: dict[str, Any]) -> None:
         subprocess.Popen([sys.executable, "-m", "finder.main", "ui"], cwd=os.getcwd())
         quit_app()
 
-    tray = _start_tray(cfg, popup, quit_app, restart_app)
+    tray = _start_tray(cfg, popup, quit_app, restart_app, bg=bg)
     try:
         popup.run()
     finally:
+        stop_wake.set()
+        clip.stop()
         bg.stop()
         state["observer"].stop()
         state["observer"].join(timeout=2)

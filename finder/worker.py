@@ -102,9 +102,14 @@ class BackgroundWorker:
         self.idle_seconds = idle_seconds
         self.last_active = time.monotonic()
         self.is_indexing = False
+        self.paused = False
         self.last_indexed_at: float | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def set_paused(self, paused: bool) -> None:
+        """Pause or resume background indexing."""
+        self.paused = bool(paused)
 
     def get_status(self, conn: sqlite3.Connection) -> dict[str, object]:
         """Return current file, text, and image index counts and worker state."""
@@ -116,6 +121,7 @@ class BackgroundWorker:
             "indexed_text": text_cnt,
             "indexed_images": img_cnt,
             "is_indexing": self.is_indexing,
+            "paused": self.paused,
             "last_indexed_at": self.last_indexed_at,
         }
 
@@ -145,6 +151,9 @@ class BackgroundWorker:
         conn = db.init_db(self.db_path)
         try:
             while not self._stop.is_set():
+                if self.paused:
+                    self._stop.wait(2.0)
+                    continue
                 self.is_indexing = True
                 did_text = False
                 did_img = False

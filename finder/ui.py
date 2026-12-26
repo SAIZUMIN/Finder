@@ -12,7 +12,7 @@ from typing import Any, Callable
 from PIL import Image
 import webview
 
-from finder import config, dnd, extract, history, images, parser, scanner, search, voice
+from finder import config, dnd, extract, history, icons, images, parser, scanner, search, tools, voice
 
 
 class _JsApi:
@@ -132,6 +132,40 @@ class _JsApi:
             config.save(self._p.cfg)
         return pins
 
+    def open_with(self, path: str) -> bool:
+        return tools.open_with_dialog(path)
+
+    def rename_file(self, path: str, new_name: str) -> str:
+        clean = os.path.basename(new_name.strip())
+        if not path or not clean or not os.path.exists(path):
+            return ""
+        dst = os.path.join(os.path.dirname(path), clean)
+        if dst == path:
+            return path
+        try:
+            os.rename(path, dst)
+        except OSError:
+            return ""
+        ext = "folder" if os.path.isdir(dst) else Path(dst).suffix.lstrip(".").lower()
+        self._p.conn.execute(
+            "UPDATE files SET path = ?, name = ?, ext = ? WHERE path = ?",
+            (dst, clean, ext, path),
+        )
+        self._p.conn.commit()
+        return dst
+
+    def delete_file(self, path: str) -> bool:
+        if not tools.recycle_file(path):
+            return False
+        self._p.conn.execute("DELETE FROM files WHERE path = ?", (path,))
+        self._p.conn.commit()
+        return True
+
+    def toggle_pause_indexing(self) -> dict[str, Any]:
+        if self._p.on_toggle_pause is not None:
+            return self._p.on_toggle_pause()
+        return self.get_index_status()
+
     def get_index_status(self) -> dict[str, Any]:
         if self._p.on_status is not None:
             return self._p.on_status()
@@ -205,7 +239,11 @@ class _JsApi:
             self._p.cfg["roots"] = [str(s).strip() for s in raw_roots if str(s).strip()]
         else:
             self._p.cfg["roots"] = [s.strip() for s in str(raw_roots).split(";") if s.strip()]
-        self._p.cfg["excludes"] = [s.strip() for s in str(data.get("excludes", "")).split(",") if s.strip()]
+        raw_excl = data.get("excludes", "")
+        if isinstance(raw_excl, list):
+            self._p.cfg["excludes"] = [str(s).strip() for s in raw_excl if str(s).strip()]
+        else:
+            self._p.cfg["excludes"] = [s.strip() for s in str(raw_excl).split(",") if s.strip()]
         config.save(self._p.cfg)
         if self._p.on_settings_saved is not None:
             self._p.on_settings_saved(self._p.cfg)
@@ -232,6 +270,8 @@ class FinderPopup:
         on_settings_saved: Callable[[dict[str, Any]], None] | None = None,
         on_status: Callable[[], dict[str, Any]] | None = None,
         on_reindex: Callable[[], None] | None = None,
+        on_toggle_pause: Callable[[], dict[str, Any]] | None = None,
+        clipboard_history: tools.ClipboardHistory | None = None,
     ) -> None:
         self.conn = conn
         self.cfg = cfg if cfg is not None else config.load()
@@ -239,6 +279,8 @@ class FinderPopup:
         self.on_settings_saved = on_settings_saved
         self.on_status = on_status
         self.on_reindex = on_reindex
+        self.on_toggle_pause = on_toggle_pause
+        self.clipboard_history = clipboard_history or tools.ClipboardHistory()
         self.results: list[dict[str, Any]] = []
         self.window: webview.Window | None = None
         self._w = 700
@@ -297,9 +339,26 @@ class FinderPopup:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _default_search(self, text: str) -> list[dict[str, Any]]:
-        if text.strip().lower() == "/scan":
+        low = text.strip().lower()
+        if low == "/scan":
             count = scanner.scan(self.conn, self.cfg["roots"], self.cfg["excludes"])
             return [{"path": "", "name": f"Reindexed {count} files & apps", "ext": "info", "size": 0, "modified": 0}]
+        if low == "/clip" or low.startswith("/clip "):
+            filt = low[5:].strip()
+            self.clipboard_history.poll_once()
+            out: list[dict[str, Any]] = []
+            for it in self.clipboard_history.items:
+                if filt and filt not in it["text"].lower():
+                    continue
+                preview = it["text"].replace("\r", " ").replace("\n", " ")[:90]
+                out.append({"path": it["text"], "name": preview, "ext": "clip", "size": len(it["text"]), "modified": it["time"], "snippet": "Clipboard • Click or Enter to copy"})
+            return out
+        calc_res = tools.eval_calc(text)
+        if calc_res is not None:
+            return [{"path": calc_res, "name": f"= {calc_res}", "ext": "calc", "size": 0, "modified": 0, "snippet": "Calculator • Click or Enter to copy"}]
+        conv_res = tools.eval_convert(text)
+        if conv_res is not None:
+            return [{"path": conv_res, "name": f"= {conv_res}", "ext": "calc", "size": 0, "modified": 0, "snippet": "Unit Converter • Click or Enter to copy"}]
         q = parser.parse(text)
         if q.mode == "content":
             return search.by_content(self.conn, q.name)
@@ -338,13 +397,38 @@ class FinderPopup:
 
     def run(self) -> None:
         """Create and start the pywebview window loop."""
+        if os.name == "nt":
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SAIZUMIN.Finder.App")
+            except Exception:
+                pass
+        ico_path, _ = icons.ensure_icons()
         html_path = Path(__file__).with_name("ui.html")
         self.window = webview.create_window(
             "Finder", html=html_path.read_text(encoding="utf-8"), js_api=_JsApi(self),
             width=700, height=46, x=self._screen_x(), y=90,
             frameless=True, easy_drag=False, on_top=True, background_color="#0b0c10", hidden=True,
         )
-        webview.start(self.show)
+
+        def _on_start() -> None:
+            if os.name == "nt" and self.window is not None and getattr(self.window, "native", None):
+                try:
+                    import System.Drawing
+
+                    self.window.native.Icon = System.Drawing.Icon(str(ico_path))
+                    hwnd = int(self.window.native.Handle.ToInt64())
+                    u32 = ctypes.windll.user32
+                    h_sm = u32.LoadImageW(0, str(ico_path), 1, 16, 16, 0x0010)
+                    h_lg = u32.LoadImageW(0, str(ico_path), 1, 32, 32, 0x0010)
+                    if h_sm:
+                        u32.SendMessageW(hwnd, 0x0080, 0, h_sm)
+                    if h_lg:
+                        u32.SendMessageW(hwnd, 0x0080, 1, h_lg)
+                except Exception:
+                    pass
+            self.show()
+
+        webview.start(_on_start, icon=str(ico_path))
 
     def quit(self) -> None:
         """Close the pywebview window."""
