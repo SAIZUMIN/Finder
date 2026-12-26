@@ -91,7 +91,6 @@ class _JsApi:
     def reveal_file(self, path: str) -> None:
         if path and os.path.exists(path):
             subprocess.Popen(["explorer", f"/select,{path}"])
-            self._p.hide()
 
     def start_drag(self, path: str) -> bool:
         return self.start_drag_multi([path])
@@ -258,6 +257,16 @@ class _JsApi:
     def hide(self) -> None:
         self._p.hide()
 
+    def icon_data(self) -> str:
+        _, png_path = icons.ensure_icons()
+        return "data:image/png;base64," + base64.b64encode(png_path.read_bytes()).decode("ascii")
+
+    def enter_bubble(self) -> None:
+        self._p.enter_bubble()
+
+    def exit_bubble(self) -> None:
+        self._p.exit_bubble()
+
 
 class FinderPopup:
     """Modern pywebview Spotlight-style search popup."""
@@ -285,6 +294,8 @@ class FinderPopup:
         self.window: webview.Window | None = None
         self._w = 700
         self._h = 46
+        self._pre_bubble = (700, 46)
+        self._in_bubble = False
 
     def dispatch(self, fn: Callable[[], None]) -> None:
         """Execute a UI callback (pywebview window methods are thread-safe)."""
@@ -312,9 +323,45 @@ class FinderPopup:
                 pass
         self.window.resize(width, height)
 
+    def _apply_round_region(self, rounded: bool, width: int = 48, height: int = 48) -> None:
+        if os.name != "nt" or self.window is None or not getattr(self.window, "native", None):
+            return
+        try:
+            hwnd = int(self.window.native.Handle.ToInt64())
+            u32 = ctypes.windll.user32
+            if not rounded:
+                u32.SetWindowRgn(hwnd, 0, True)
+                return
+            dpi = u32.GetDpiForWindow(hwnd) or 96
+            pw = int(round(width * dpi / 96.0))
+            ph = int(round(height * dpi / 96.0))
+            rad = int(round(14 * dpi / 96.0))
+            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, rad, rad)
+            if rgn:
+                u32.SetWindowRgn(hwnd, rgn, True)
+        except Exception:
+            pass
+
+    def enter_bubble(self) -> None:
+        """Shrink the popup into a 48x48 rounded floating icon."""
+        if not self._in_bubble:
+            self._pre_bubble = (self._w, self._h)
+        self._in_bubble = True
+        self._resize(48, 48)
+        self._apply_round_region(True, 48, 48)
+
+    def exit_bubble(self) -> None:
+        """Restore the popup from floating icon mode to its previous size."""
+        self._in_bubble = False
+        self._apply_round_region(False)
+        w, h = self._pre_bubble
+        self._resize(w, h)
+
     def show(self, initial_text: str = "") -> None:
         """Show compact search bar (output box stays hidden until Enter)."""
         if self.window is not None:
+            self._in_bubble = False
+            self._apply_round_region(False)
             self.window.show()
             self.window.evaluate_js(f"collapseBar({json.dumps(initial_text)})")
 
@@ -406,7 +453,7 @@ class FinderPopup:
         html_path = Path(__file__).with_name("ui.html")
         self.window = webview.create_window(
             "Finder", html=html_path.read_text(encoding="utf-8"), js_api=_JsApi(self),
-            width=700, height=46, x=self._screen_x(), y=90,
+            width=700, height=46, min_size=(48, 48), x=self._screen_x(), y=90,
             frameless=True, easy_drag=False, on_top=True, background_color="#0b0c10", hidden=True,
         )
 

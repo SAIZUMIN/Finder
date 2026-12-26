@@ -7,6 +7,9 @@ def test_eval_calc_and_convert() -> None:
     assert tools.eval_calc("= 245 * 18") == "4410"
     assert tools.eval_calc("= sqrt(144) + 5") == "17"
     assert tools.eval_calc("12 + 8") == "20"
+    assert tools.eval_calc("2 + 3 * 4") == "14"
+    assert tools.eval_calc("2 + 3 x 4 - 1") == "13"
+    assert tools.eval_calc("= (10 + 5) ÷ 3") == "5"
     assert tools.eval_calc("hello world") is None
 
     assert tools.eval_convert("5 km to miles") == "3.10686 miles"
@@ -52,5 +55,11 @@ def test_ui_calc_clip_rename_and_delete(tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr(tools, "recycle_file", lambda p: Path(p).unlink() or True)
         assert api.delete_file(new_path) is True
         assert not Path(new_path).exists()
+
+        assert api.icon_data().startswith("data:image/png;base64,")
+        api.enter_bubble()
+        assert popup._in_bubble is True and popup._w == 48 and popup._h == 48
+        api.exit_bubble()
+        assert popup._in_bubble is False and popup._w == 700 and popup._h == 46
     finally:
         conn.close()

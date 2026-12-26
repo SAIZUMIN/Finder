@@ -57,17 +57,18 @@ def eval_calc(query: str) -> str | None:
     s = query.strip()
     if s.startswith("="):
         expr = s[1:].strip()
-    elif re.fullmatch(r"[\d\s.+\-*/()%^]+", s) and any(op in s for op in "+-*/%"):
+    elif re.fullmatch(r"[\d\s.+\-*/()%^×÷xX]+", s) and any(op in s for op in "+-*/%×÷xX"):
         expr = s
     else:
         return None
     if not expr:
         return None
-    expr = expr.replace("^", "**")
+    expr = expr.replace("^", "**").replace("×", "*").replace("÷", "/")
+    expr = re.sub(r"(?<=[\d\s\)])[xX](?=[\d\s\(])", "*", expr)
     try:
         val = _eval_ast(ast.parse(expr, mode="eval"))
         if math.isfinite(val):
-            return str(int(val)) if val.is_integer() else f"{val:.6g}"
+            return str(int(val)) if val.is_integer() else f"{val:.10g}"
     except Exception:
         return None
     return None

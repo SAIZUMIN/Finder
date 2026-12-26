@@ -114,6 +114,13 @@
     flex: 1; background: #1c2028; border: 1px solid #2e3440; border-radius: 8px;
     color: #f8fafc; padding: 6px 8px; font-size: 12.5px; outline: none;
   }
+  .bubble {
+    width: 48px; height: 48px; display: none; align-items: center; justify-content: center;
+    background: #ffffff; border-radius: 14px; cursor: pointer; overflow: hidden;
+  }
+  .shell.bubble-mode { background: transparent; }
+  .shell.bubble-mode > :not(.bubble):not(.ctx-menu) { display: none !important; }
+  .shell.bubble-mode .bubble { display: flex; }
   .settings { flex: 1; display: none; flex-direction: column; padding: 14px 18px 18px; gap: 10px; overflow-y: auto; scrollbar-width: none; }
   .settings.visible { display: flex; }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -191,6 +198,11 @@
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
       </svg>
     </button>
+    <button class="gear-btn" id="bubbleMinBtn" title="Float as icon">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
     <button class="close-btn" id="closeBtn" title="Close (Esc)">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -245,6 +257,9 @@
       <button class="btn btn-sec" id="sCancel" type="button">Cancel</button>
       <button class="btn btn-pri" id="sSave" type="button">Save Settings</button>
     </div>
+  </div>
+  <div class="bubble pywebview-drag-region" id="bubbleBtn" title="Click to open Finder • Drag to move">
+    <img id="bubbleImg" draggable="false" style="width:48px;height:48px;object-fit:cover;pointer-events:none;" />
   </div>
   <div class="ctx-menu" id="ctxMenu"></div>
   <div class="rename-bar" id="renameBar">
@@ -323,6 +338,7 @@ async function renderQuickRow() {
 }
 
 function collapseBar(text = "") {
+  shellEl.classList.remove("bubble-mode");
   qEl.value = text;
   hasResults = false;
   currentRes = null;
@@ -700,6 +716,41 @@ pinBtn.onclick = async () => {
   renderQuickRow();
   showToast(pinsCache.includes(q) ? "Pinned search" : "Unpinned search");
 };
+const bubbleBtnEl = document.getElementById("bubbleBtn"), bubbleImgEl = document.getElementById("bubbleImg");
+let bubbleDown = null;
+
+async function enterBubbleMode() {
+  hideCtxMenu();
+  if (!bubbleImgEl.src) {
+    try { bubbleImgEl.src = await pywebview.api.icon_data(); } catch {}
+  }
+  shellEl.classList.add("bubble-mode");
+  await pywebview.api.enter_bubble();
+}
+
+async function exitBubbleMode() {
+  shellEl.classList.remove("bubble-mode");
+  await pywebview.api.exit_bubble();
+  setTimeout(() => qEl.focus(), 30);
+}
+
+document.getElementById("bubbleMinBtn").addEventListener("mousedown", e => e.stopPropagation());
+document.getElementById("bubbleMinBtn").onclick = () => enterBubbleMode();
+bubbleBtnEl.addEventListener("mousedown", e => {
+  if (e.button === 0) bubbleDown = [e.screenX, e.screenY];
+});
+bubbleBtnEl.addEventListener("mouseup", e => {
+  if (e.button === 0 && bubbleDown) {
+    const dist = Math.abs(e.screenX - bubbleDown[0]) + Math.abs(e.screenY - bubbleDown[1]);
+    bubbleDown = null;
+    if (dist <= 4) exitBubbleMode();
+  }
+});
+bubbleBtnEl.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  exitBubbleMode();
+});
+
 document.getElementById("gearBtn").addEventListener("mousedown", e => e.stopPropagation());
 document.getElementById("closeBtn").addEventListener("mousedown", e => e.stopPropagation());
 document.getElementById("closeBtn").onclick = () => pywebview.api.hide();

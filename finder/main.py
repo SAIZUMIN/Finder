@@ -206,8 +206,7 @@ def _run_cli(argv: list[str]) -> int:
 
     args = ap.parse_args(argv)
     if not args.cmd:
-        print("hello")
-        return 0
+        args.cmd = "ui"
 
     cfg = config.load()
     if args.cmd == "ui":
