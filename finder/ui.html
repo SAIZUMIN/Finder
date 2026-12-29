@@ -35,6 +35,7 @@
     transition: background 0.15s, color 0.15s;
   }
   .gear-btn:hover, .close-btn:hover { background: #1c1f26; color: #ffffff; }
+  .gear-btn.active { background: #243b55; color: #60a5fa; }
   .body { flex: 1; display: none; flex-direction: column; padding: 10px 14px 14px; overflow: hidden; gap: 8px; }
   .body.visible { display: flex; }
   .folders { display: none; flex-wrap: wrap; gap: 6px; }
@@ -44,6 +45,7 @@
     padding: 4px 12px; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 5px;
   }
   .pill:hover { background: #2a3242; border-color: #4b5563; }
+  .pill.active { background: #243b55; border-color: #3b82f6; color: #ffffff; }
   .split { flex: 1; display: flex; gap: 10px; min-height: 0; }
   .list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; scrollbar-width: none; }
   .list::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -84,6 +86,7 @@
   }
   .q-chip:hover { background: #232936; color: #ffffff; }
   .q-chip.pin { border-color: #3b82f6; color: #93c5fd; }
+  .q-chip.active { background: #243b55; border-color: #3b82f6; color: #ffffff; }
   .pin-btn.pinned { color: #facc15; }
   .idx-status { font-size: 11px; color: #94a3b8; margin-right: auto; align-self: center; }
   .toast {
@@ -272,7 +275,7 @@
 </div>
 
 <script>
-let items = [], sel = 0, selectedPaths = new Set(), hasResults = false, currentRes = null, navStack = [], expandedH = 200, dragStart = null, dragPaths = null, resizeStart = null;
+let items = [], sel = 0, selectedPaths = new Set(), hasResults = false, currentRes = null, currentFolder = null, navStack = [], expandedH = 200, dragStart = null, dragPaths = null, resizeStart = null;
 let rootsList = [], exclList = [], rootsShowAll = false, suggestItems = [], suggestSel = -1, liveTimer = null, histIdx = -1, pinsCache = [], activePin = null, renameTarget = null;
 const qEl = document.getElementById("q"), barEl = document.getElementById("bar"), shellEl = document.getElementById("shell");
 const bodyEl = document.getElementById("body"), foldersEl = document.getElementById("folders"), quickRowEl = document.getElementById("quickRow");
@@ -309,16 +312,19 @@ async function renderQuickRow() {
   const presets = [
     ["Images", "picture"], ["PDFs", "pdf"], ["Docs", "document"], ["Today", "today"], ["Recent", "recent"]
   ];
+  const curLow = cur.toLowerCase();
   presets.forEach(([lbl, query]) => {
     const b = document.createElement("button");
-    b.className = "q-chip";
+    const isAct = !currentFolder && curLow === query;
+    b.className = "q-chip" + (isAct ? " active" : "");
     b.textContent = lbl;
     b.onclick = async () => { activePin = null; qEl.value = query; renderResults(await pywebview.api.search(query), { resetHistory: true }); };
     quickRowEl.appendChild(b);
   });
   pinsCache.forEach(pq => {
     const b = document.createElement("button");
-    b.className = "q-chip pin";
+    const isAct = !currentFolder && (activePin === pq || cur === pq);
+    b.className = "q-chip pin" + (isAct ? " active" : "");
     b.textContent = "★ " + pq;
     b.title = "Click to open • Click again to unpin";
     b.onclick = async () => {
@@ -342,7 +348,9 @@ function collapseBar(text = "") {
   qEl.value = text;
   hasResults = false;
   currentRes = null;
+  currentFolder = null;
   navStack = [];
+  document.getElementById("gearBtn").classList.remove("active");
   shellEl.classList.remove("expanded");
   barEl.classList.remove("open");
   bodyEl.classList.remove("visible");
@@ -354,6 +362,7 @@ function collapseBar(text = "") {
 
 function closeSettingsView() {
   settingsEl.classList.remove("visible");
+  document.getElementById("gearBtn").classList.remove("active");
   if (hasResults) {
     shellEl.classList.add("expanded");
     bodyEl.classList.add("visible");
@@ -529,6 +538,7 @@ async function openSettingsView() {
   shellEl.classList.add("expanded");
   bodyEl.classList.remove("visible");
   settingsEl.classList.add("visible");
+  document.getElementById("gearBtn").classList.add("active");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
   refreshIndexStatus();
@@ -536,17 +546,23 @@ async function openSettingsView() {
 }
 
 async function enterFolder(path) {
-  if (currentRes) navStack.push(currentRes);
+  if (currentRes) navStack.push({ res: currentRes, folder: currentFolder });
+  currentFolder = path;
   renderResults(await pywebview.api.open_folder(path), { resetHistory: false });
 }
 
 function goBack() {
   if (!navStack.length) return;
-  renderResults(navStack.pop(), { resetHistory: false });
+  const prev = navStack.pop();
+  currentFolder = prev.folder;
+  renderResults(prev.res, { resetHistory: false });
 }
 
 async function renderResults(res, opts = {}) {
-  if (opts.resetHistory) navStack = [];
+  if (opts.resetHistory) {
+    navStack = [];
+    currentFolder = null;
+  }
   currentRes = res;
   items = res.items || [];
   sel = 0;
@@ -554,6 +570,7 @@ async function renderResults(res, opts = {}) {
   hasResults = true;
   shellEl.classList.add("expanded");
   settingsEl.classList.remove("visible");
+  document.getElementById("gearBtn").classList.remove("active");
   bodyEl.classList.add("visible");
   barEl.classList.add("open");
   pywebview.api.resize(expandedH);
@@ -572,13 +589,21 @@ async function renderResults(res, opts = {}) {
 
   foldersEl.innerHTML = "";
   const flds = (res.folders || []).slice(0, 6);
-  foldersEl.classList.toggle("visible", navStack.length > 0 || flds.length > 0);
+  foldersEl.classList.toggle("visible", navStack.length > 0 || Boolean(currentFolder) || flds.length > 0);
   if (navStack.length > 0) {
     const backBtn = document.createElement("button");
     backBtn.className = "pill";
     backBtn.textContent = "← Back";
     backBtn.onclick = goBack;
     foldersEl.appendChild(backBtn);
+  }
+  if (currentFolder) {
+    const curBtn = document.createElement("button");
+    curBtn.className = "pill active";
+    const curName = currentFolder.split(/[\\/]/).filter(Boolean).pop() || currentFolder;
+    curBtn.textContent = "📂 " + curName;
+    curBtn.title = currentFolder;
+    foldersEl.appendChild(curBtn);
   }
   flds.forEach(f => {
     const b = document.createElement("button");
