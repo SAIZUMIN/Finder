@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 
 
@@ -23,7 +23,15 @@ KIND_MAP: dict[str, list[str]] = {
 
 EXPLICIT_EXTS = {"png", "jpg", "jpeg", "webp", "heic", "pdf", "docx", "doc", "xlsx", "csv", "txt", "mp4", "mp3"}
 DATE_RE = re.compile(
-    r"\b(?:from\s+)?(yesterday|today|last\s+week|last\s+month|last\s+year|\d+\s+(?:day|days|week|weeks|month|months)\s+ago)\b",
+    r"\b(?:from\s+|since\s+)?(yesterday|today|last\s+week|last\s+month|last\s+year|\d+\s+(?:day|days|week|weeks|month|months)\s+ago)\b",
+    re.IGNORECASE,
+)
+_MONTHS = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
+EXACT_DATE_RE = re.compile(
+    rf"\b(?P<prefix>(?:since|from|on|last)\s+)?(?P<date>(?:(?:{_MONTHS})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:\s*,?\s*\d{{4}})?|\d{{4}}-\d{{1,2}}-\d{{1,2}}))\b",
     re.IGNORECASE,
 )
 FOLDER_TAIL_RE = re.compile(r"\s+in\s+([A-Za-z0-9_ .-]+)$", re.IGNORECASE)
@@ -40,6 +48,7 @@ class Query:
     name: str
     exts: list[str] | None = None
     since: datetime | None = None
+    until: datetime | None = None
     folder: str | None = None
     mode: str = "name"
 
@@ -49,18 +58,42 @@ def kind_to_exts(word: str) -> list[str] | None:
     return KIND_MAP.get(word.lower().strip())
 
 
-def extract_date(text: str) -> tuple[datetime | None, str]:
-    """Extract a relative date phrase using dateparser and return (datetime, cleaned_text)."""
+def extract_date_range(text: str) -> tuple[datetime | None, datetime | None, str]:
+    """Extract relative or exact date phrases and return (since, until, cleaned_text)."""
+    exact = EXACT_DATE_RE.search(text)
+    if exact:
+        import dateparser
+
+        prefix = (exact.group("prefix") or "").strip().lower()
+        phrase = exact.group("date")
+        dt = dateparser.parse(phrase, settings={"PREFER_DATES_FROM": "past"})
+        if dt is not None:
+            start = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+            until = None if prefix in ("since", "from") else start + timedelta(days=1)
+            cleaned = f"{text[:exact.start()]} {text[exact.end():]}".strip()
+            cleaned = re.sub(r"\s+", " ", cleaned)
+            return start, until, cleaned
+
     match = DATE_RE.search(text)
     if not match:
-        return None, text.strip()
+        return None, None, text.strip()
     phrase = match.group(1)
     import dateparser
 
     dt = dateparser.parse(phrase, settings={"PREFER_DATES_FROM": "past"})
+    until: datetime | None = None
+    if dt is not None and phrase.lower() == "yesterday" and not match.group(0).lower().startswith(("from ", "since ")):
+        dt = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        until = dt + timedelta(days=1)
     cleaned = f"{text[:match.start()]} {text[match.end():]}".strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
-    return dt, cleaned
+    return dt, until, cleaned
+
+
+def extract_date(text: str) -> tuple[datetime | None, str]:
+    """Extract a date phrase and return (since_datetime, cleaned_text)."""
+    since, _, cleaned = extract_date_range(text)
+    return since, cleaned
 
 
 def parse(text: str) -> Query:
@@ -92,7 +125,7 @@ def parse(text: str) -> Query:
                 kept_rec.append(tok.strip(".,!?;:"))
         return Query(name=" ".join(kept_rec), exts=exts or None, mode="recent")
 
-    since, rest = extract_date(raw)
+    since, until, rest = extract_date_range(raw)
 
     img_match = IMAGE_SEMANTIC_RE.match(rest)
     if img_match:
@@ -100,6 +133,7 @@ def parse(text: str) -> Query:
             name=img_match.group(1).strip(),
             exts=KIND_MAP["image"],
             since=since,
+            until=until,
             mode="image",
         )
 
@@ -127,4 +161,4 @@ def parse(text: str) -> Query:
             kept.append(cleaned)
 
     exts = explicit_exts or kind_exts or None
-    return Query(name=" ".join(kept), exts=exts, since=since, folder=folder, mode="name")
+    return Query(name=" ".join(kept), exts=exts, since=since, until=until, folder=folder, mode="name")

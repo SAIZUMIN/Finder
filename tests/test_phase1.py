@@ -64,3 +64,31 @@ def test_fuzzy_typo_and_frequency_ranking(tmp_path: Path) -> None:
         assert ranked[0]["name"] == "document_alpha.pdf"
     finally:
         conn.close()
+
+
+def test_exact_date_until_filter(tmp_path: Path) -> None:
+    import os
+
+    docs = tmp_path / "Docs"
+    docs.mkdir()
+    target = docs / "nov_note.txt"
+    other = docs / "dec_note.txt"
+    target.write_bytes(b"a")
+    other.write_bytes(b"b")
+    t_nov = datetime(2025, 11, 18, 14, 0).timestamp()
+    t_dec = datetime(2025, 12, 1, 14, 0).timestamp()
+    os.utime(target, (t_nov, t_nov))
+    os.utime(other, (t_dec, t_dec))
+
+    conn = db.init_db(tmp_path / "dates.db")
+    try:
+        scanner.scan(conn, [str(docs)], [])
+        hits = search.by_name(
+            conn,
+            "",
+            since=datetime(2025, 11, 18, 0, 0),
+            until=datetime(2025, 11, 19, 0, 0),
+        )
+        assert [h["name"] for h in hits] == ["nov_note.txt"]
+    finally:
+        conn.close()

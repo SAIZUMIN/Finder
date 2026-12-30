@@ -45,6 +45,7 @@ def by_name(
     since: datetime | float | None = None,
     folder: str | None = None,
     limit: int = 20,
+    until: datetime | float | None = None,
 ) -> list[dict[str, Any]]:
     """Search indexed files by name (with typo fallback), ranked by open frequency and recency."""
     base_clauses: list[str] = []
@@ -61,6 +62,11 @@ def by_name(
         ts = since.timestamp() if isinstance(since, datetime) else float(since)
         base_clauses.append("files.modified >= ?")
         base_params.append(ts)
+
+    if until is not None:
+        ts_u = until.timestamp() if isinstance(until, datetime) else float(until)
+        base_clauses.append("files.modified < ?")
+        base_params.append(ts_u)
 
     if folder:
         base_clauses.append("files.path LIKE ?")

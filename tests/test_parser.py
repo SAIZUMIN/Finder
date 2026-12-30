@@ -100,3 +100,24 @@ def test_parse_whisper_punctuation_and_multiword_folder() -> None:
     q3 = parse("/find app chrome")
     assert q3.name == "chrome"
     assert q3.exts == ["lnk", "exe", "url", "appref-ms"]
+
+
+def test_parse_exact_natural_dates() -> None:
+    q1 = parse("last november 18 2026")
+    assert q1.name == ""
+    assert q1.since == datetime(2026, 11, 18, 0, 0)
+    assert q1.until == datetime(2026, 11, 19, 0, 0)
+
+    q2 = parse("nov 18 2026")
+    assert q2.since == datetime(2026, 11, 18, 0, 0)
+    assert q2.until == datetime(2026, 11, 19, 0, 0)
+
+    q3 = parse("pdf nov 18 2025 in downloads")
+    assert q3.exts == ["pdf"]
+    assert q3.folder == "downloads"
+    assert q3.since == datetime(2025, 11, 18, 0, 0)
+    assert q3.until == datetime(2025, 11, 19, 0, 0)
+
+    q4 = parse("from nov 18 2025")
+    assert q4.since == datetime(2025, 11, 18, 0, 0)
+    assert q4.until is None

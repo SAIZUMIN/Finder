@@ -415,7 +415,7 @@ class FinderPopup:
             return history.by_recent(self.conn, exts=q.exts, name_filter=q.name)
         if q.mode == "stat":
             return [{"path": "", "name": "__STAT__", "ext": "stat", "size": 0, "modified": 0}]
-        return search.by_name(self.conn, q.name, exts=q.exts, since=q.since, folder=q.folder)
+        return search.by_name(self.conn, q.name, exts=q.exts, since=q.since, folder=q.folder, until=q.until)
 
     def _run_search_payload(self, text: str) -> dict[str, Any]:
         items = self.on_search(text)
