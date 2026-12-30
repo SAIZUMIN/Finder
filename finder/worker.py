@@ -3,8 +3,6 @@ import sqlite3
 import threading
 import time
 
-import numpy as np
-
 from finder import db, extract, images
 
 
@@ -77,6 +75,8 @@ def index_images(conn: sqlite3.Connection, batch_size: int = 10) -> int:
                     (row["path"], row["modified"], b""),
                 )
     count = 0
+    import numpy as np
+
     for row, vec in pairs:
         arr = np.asarray(vec, dtype=np.float32)
         norm = np.linalg.norm(arr)

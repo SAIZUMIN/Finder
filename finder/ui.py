@@ -442,7 +442,7 @@ class FinderPopup:
             self.window.show()
             self.window.evaluate_js("openSettingsView()")
 
-    def run(self) -> None:
+    def run(self, start_hidden: bool = False) -> None:
         """Create and start the pywebview window loop."""
         if os.name == "nt":
             try:
@@ -473,7 +473,8 @@ class FinderPopup:
                         u32.SendMessageW(hwnd, 0x0080, 1, h_lg)
                 except Exception:
                     pass
-            self.show()
+            if not start_hidden:
+                self.show()
 
         webview.start(_on_start, icon=str(ico_path))
 

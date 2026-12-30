@@ -2,8 +2,6 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 
-import dateparser
-
 
 KIND_MAP: dict[str, list[str]] = {
     "picture": ["jpg", "jpeg", "png", "webp", "heic"],
@@ -57,6 +55,8 @@ def extract_date(text: str) -> tuple[datetime | None, str]:
     if not match:
         return None, text.strip()
     phrase = match.group(1)
+    import dateparser
+
     dt = dateparser.parse(phrase, settings={"PREFER_DATES_FROM": "past"})
     cleaned = f"{text[:match.start()]} {text[match.end():]}".strip()
     cleaned = re.sub(r"\s+", " ", cleaned)

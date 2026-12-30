@@ -30,7 +30,7 @@ Local, **100% offline** Spotlight-style file search assistant for Windows 11 (CP
 
 ```mermaid
 flowchart LR
-    HK["Global Hotkeys (pynput)"] --> UI["Popup UI (pywebview + HTML/JS)"]
+    HK["Global Hotkeys (Win32 RegisterHotKey)"] --> UI["Popup UI (pywebview + HTML/JS)"]
     Voice["Voice (sounddevice + faster-whisper)"] --> Parser["Query Parser (dateparser)"]
     UI --> Parser
     Parser -->|"name / kind / date / folder"| Search["SQLite Search (Fuzzy + Open Frequency)"]
@@ -52,6 +52,9 @@ flowchart LR
 
 # 3. Launch Finder UI (background window, tray icon, and global hotkeys)
 .\venv\Scripts\pythonw.exe -m finder.main ui
+
+# Or start silently in the system tray (used at Windows login)
+.\venv\Scripts\pythonw.exe -m finder.main ui --hidden
 ```
 
 > Running `.\venv\Scripts\pythonw.exe -m finder.main` without arguments also launches `ui`. Unhandled background errors are logged to `finder.log`.
@@ -77,11 +80,14 @@ flowchart LR
 
 ## Startup on Windows Login
 
-Create a shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Finder.lnk` pointing to:
-- **Target:** `C:\Users\<you>\Finder\venv\Scripts\pythonw.exe`
-- **Arguments:** `-m finder.main ui`
-- **Start in:** `C:\Users\<you>\Finder`
-- **Icon:** `finder\icon.ico`
+Register a **Task Scheduler** task (starts immediately at sign-in without Windows' `Startup` folder delay):
+
+```powershell
+$act = New-ScheduledTaskAction -Execute "$PWD\venv\Scripts\pythonw.exe" -Argument "-m finder.main ui --hidden" -WorkingDirectory "$PWD"
+$trg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0)
+Register-ScheduledTask -TaskName "FinderStartup" -Action $act -Trigger $trg -Settings $set -Force
+```
 
 ## Offline Verification (Windows Firewall)
 

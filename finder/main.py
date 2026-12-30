@@ -110,7 +110,7 @@ def _watch_wake_event(popup: ui.FinderPopup, stop_ev: threading.Event) -> None:
         k32.CloseHandle(ev)
 
 
-def _run_ui(cfg: dict[str, Any]) -> None:
+def _run_ui(cfg: dict[str, Any], start_hidden: bool = False) -> None:
     """Launch popup UI, global hotkeys, filesystem watcher, and tray icon."""
     _setup_logging()
     mutex = _acquire_single_instance()
@@ -124,16 +124,26 @@ def _run_ui(cfg: dict[str, Any]) -> None:
     popup = ui.FinderPopup(conn, cfg=cfg, clipboard_history=clip)
     stop_wake = threading.Event()
     threading.Thread(target=_watch_wake_event, args=(popup, stop_wake), daemon=True).start()
-    observer, _ = watcher.start_watcher(watch_conn, cfg["roots"], cfg["excludes"])
     bg = worker.BackgroundWorker(cfg["db_path"], idle_seconds=300.0)
-    bg.start()
     hk = cfg["hotkeys"]
     listener = hotkeys.start_hotkeys({
         hk["text"]: lambda: popup.dispatch(popup.show),
         hk["voice"]: lambda: popup.dispatch(popup.start_voice_search),
     })
-    state: dict[str, Any] = {"observer": observer, "listener": listener}
+    state: dict[str, Any] = {"observer": None, "listener": listener}
     reload_lock = threading.Lock()
+
+    def _start_bg() -> None:
+        with reload_lock:
+            if stop_wake.is_set():
+                return
+            if state["observer"] is None:
+                state["observer"], _ = watcher.start_watcher(watch_conn, cfg["roots"], cfg["excludes"])
+            bg.start()
+
+    bg_timer = threading.Timer(2.0, _start_bg)
+    bg_timer.daemon = True
+    bg_timer.start()
 
     def reload_runtime(new_cfg: dict[str, Any]) -> None:
         with reload_lock:
@@ -143,8 +153,9 @@ def _run_ui(cfg: dict[str, Any]) -> None:
                 new_hk["text"]: lambda: popup.dispatch(popup.show),
                 new_hk["voice"]: lambda: popup.dispatch(popup.start_voice_search),
             })
-            state["observer"].stop()
-            state["observer"].join(timeout=2)
+            if state["observer"] is not None:
+                state["observer"].stop()
+                state["observer"].join(timeout=2)
             state["observer"], _ = watcher.start_watcher(
                 watch_conn, new_cfg["roots"], new_cfg["excludes"],
             )
@@ -182,13 +193,15 @@ def _run_ui(cfg: dict[str, Any]) -> None:
 
     tray = _start_tray(cfg, popup, quit_app, restart_app, bg=bg)
     try:
-        popup.run()
+        popup.run(start_hidden=start_hidden)
     finally:
+        bg_timer.cancel()
         stop_wake.set()
         clip.stop()
         bg.stop()
-        state["observer"].stop()
-        state["observer"].join(timeout=2)
+        if state["observer"] is not None:
+            state["observer"].stop()
+            state["observer"].join(timeout=2)
         state["listener"].stop()
         watch_conn.close()
         conn.close()
@@ -197,12 +210,14 @@ def _run_ui(cfg: dict[str, Any]) -> None:
 def _run_cli(argv: list[str]) -> int:
     """Run CLI subcommands or launch the Finder UI."""
     ap = argparse.ArgumentParser(prog="finder")
+    ap.add_argument("--hidden", action="store_true", help="Start UI silently in tray")
     sub = ap.add_subparsers(dest="cmd")
     p_scan = sub.add_parser("scan", help="Index folders")
     p_scan.add_argument("roots", nargs="*")
     p_search = sub.add_parser("search", help="Search indexed files")
     p_search.add_argument("query", nargs="+")
-    sub.add_parser("ui", help="Launch popup UI, hotkeys, watcher, and tray")
+    p_ui = sub.add_parser("ui", help="Launch popup UI, hotkeys, watcher, and tray")
+    p_ui.add_argument("--hidden", action="store_true", help="Start silently in tray")
 
     args = ap.parse_args(argv)
     if not args.cmd:
@@ -210,7 +225,7 @@ def _run_cli(argv: list[str]) -> int:
 
     cfg = config.load()
     if args.cmd == "ui":
-        _run_ui(cfg)
+        _run_ui(cfg, start_hidden=bool(getattr(args, "hidden", False)))
         return 0
 
     conn = db.init_db(cfg["db_path"])

@@ -4,8 +4,6 @@ import os
 import sqlite3
 from typing import Any
 
-import numpy as np
-
 
 RESULT_COLS = ("path", "name", "ext", "size", "modified")
 
@@ -164,6 +162,8 @@ def by_image(
     """Rank indexed images by cosine similarity (dot product on normalized vectors)."""
     if not query_vec:
         return []
+    import numpy as np
+
     q = np.asarray(query_vec, dtype=np.float32)
     q_norm = np.linalg.norm(q)
     if q_norm == 0:

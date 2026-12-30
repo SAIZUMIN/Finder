@@ -19,6 +19,8 @@ def test_config_defaults_and_save(tmp_path: Path) -> None:
 def test_hotkey_formatting() -> None:
     assert hotkeys.to_pynput_combo("ctrl+alt+t") == "<ctrl>+<alt>+t"
     assert hotkeys.to_pynput_combo("ctrl+alt+v") == "<ctrl>+<alt>+v"
+    assert hotkeys.parse_win32_combo("ctrl+alt+t") == (0x4003, ord("T"))
+    assert hotkeys.parse_win32_combo("ctrl+alt+v") == (0x4003, ord("V"))
 
 
 def test_popup_query_populates_listbox(tmp_path: Path) -> None:
