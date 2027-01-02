@@ -1,5 +1,6 @@
 import base64
 import ctypes
+import gc
 import io
 import json
 import os
@@ -366,9 +367,24 @@ class FinderPopup:
             self.window.evaluate_js(f"collapseBar({json.dumps(initial_text)})")
 
     def hide(self) -> None:
-        """Hide the popup window."""
+        """Hide the popup window and trim inactive working-set RAM."""
         if self.window is not None:
             self.window.hide()
+        self._trim_working_set()
+
+    def _trim_working_set(self) -> None:
+        gc.collect()
+        if os.name == "nt":
+            try:
+                k32 = ctypes.windll.kernel32
+                k32.SetProcessWorkingSetSize.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                ]
+                k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+            except Exception:
+                pass
 
     def start_voice_search(self) -> None:
         """Show Listening state, transcribe voice in background, and run query."""
@@ -475,6 +491,8 @@ class FinderPopup:
                     pass
             if not start_hidden:
                 self.show()
+            else:
+                self._trim_working_set()
 
         webview.start(_on_start, icon=str(ico_path))
 

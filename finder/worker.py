@@ -1,5 +1,8 @@
 import gc
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 
@@ -94,12 +97,65 @@ def index_images(conn: sqlite3.Connection, batch_size: int = 10) -> int:
     return count
 
 
+_ORIG_INDEX_CONTENTS = index_contents
+_ORIG_INDEX_IMAGES = index_images
+
+
+def _has_pending_work(conn: sqlite3.Connection) -> bool:
+    """Return True if any text documents or images need indexing."""
+    has_text = conn.execute(
+        """
+        SELECT 1 FROM files f
+        LEFT JOIN file_text_meta m ON m.path = f.path
+        WHERE f.ext IN ('pdf', 'docx', 'txt')
+          AND (m.path IS NULL OR m.modified != f.modified OR m.size != f.size)
+        LIMIT 1
+        """
+    ).fetchone()
+    if has_text is not None:
+        return True
+    has_img = conn.execute(
+        """
+        SELECT 1 FROM files f
+        LEFT JOIN image_vecs v ON v.path = f.path
+        WHERE f.ext IN ('jpg', 'jpeg', 'png', 'webp', 'heic')
+          AND (v.path IS NULL OR v.modified != f.modified)
+        LIMIT 1
+        """
+    ).fetchone()
+    return has_img is not None
+
+
+def run_subprocess_batch(db_path: str) -> tuple[int, int]:
+    """Run one text + image indexing batch in a short-lived subprocess to keep main RAM low."""
+    code = (
+        "import sys; from finder import db, worker; "
+        "c = db.init_db(sys.argv[1]); "
+        "t = worker.index_contents(c, 20); "
+        "i = worker.index_images(c, 5); "
+        "c.close(); print(f'{t},{i}')"
+    )
+    flags = 0x08000000 if os.name == "nt" else 0
+    proc = subprocess.run(
+        [sys.executable, "-c", code, db_path],
+        capture_output=True,
+        text=True,
+        creationflags=flags,
+        timeout=120,
+    )
+    if proc.returncode == 0 and "," in proc.stdout:
+        t_s, i_s = proc.stdout.strip().splitlines()[-1].split(",", 1)
+        return int(t_s), int(i_s)
+    return 0, 0
+
+
 class BackgroundWorker:
     """Background indexer that releases memory after idle_seconds (default 5 min)."""
 
-    def __init__(self, db_path: str, idle_seconds: float = 300.0) -> None:
+    def __init__(self, db_path: str, idle_seconds: float = 300.0, use_subprocess: bool = True) -> None:
         self.db_path = db_path
         self.idle_seconds = idle_seconds
+        self.use_subprocess = use_subprocess
         self.last_active = time.monotonic()
         self.is_indexing = False
         self.paused = False
@@ -158,8 +214,18 @@ class BackgroundWorker:
                 did_text = False
                 did_img = False
                 try:
-                    did_text = index_contents(conn, batch_size=20) > 0
-                    did_img = index_images(conn, batch_size=5) > 0
+                    if (
+                        self.use_subprocess
+                        and index_contents is _ORIG_INDEX_CONTENTS
+                        and index_images is _ORIG_INDEX_IMAGES
+                    ):
+                        if _has_pending_work(conn):
+                            t_cnt, i_cnt = run_subprocess_batch(self.db_path)
+                            did_text = t_cnt > 0
+                            did_img = i_cnt > 0
+                    else:
+                        did_text = index_contents(conn, batch_size=20) > 0
+                        did_img = index_images(conn, batch_size=5) > 0
                 except Exception:
                     pass
                 finally:
