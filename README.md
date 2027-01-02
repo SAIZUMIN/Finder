@@ -1,6 +1,19 @@
-# Finder
+<div align="center">
+  <img src="finder/icon.png" alt="Finder Logo" width="88" />
+  <h1>Finder</h1>
+  <p><strong>Instant, 100% offline Spotlight-style file, content, photo &amp; voice search for Windows 11.</strong></p>
+  <p>
+    <a href="#features">Features</a> •
+    <a href="#system-design--architecture">System Design</a> •
+    <a href="#quick-start">Quick Start</a> •
+    <a href="#keyboard--mouse-shortcuts">Shortcuts</a> •
+    <a href="#testing">Testing</a> •
+    <a href="#startup-on-windows-login">Startup</a> •
+    <a href="#offline-verification-windows-firewall">Offline Proof</a>
+  </p>
+</div>
 
-Local, **100% offline** Spotlight-style file search assistant for Windows 11 (CPU-only, low RAM).
+---
 
 ## Features
 
